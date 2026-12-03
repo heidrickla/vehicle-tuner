@@ -1,0 +1,8 @@
+[workspace]
+resolver = "3"
+members = ["crates/console-proto", "crates/asbuilt", "crates/vt-link", "crates/vt-diag", "crates/vt-probe", "crates/vt-log"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.98"
+publish = false

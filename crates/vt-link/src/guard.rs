@@ -1,0 +1,756 @@
+//! The read-only guard: the one boundary every byte sent to the adapter crosses.
+//!
+//! A [`Transport`](crate::transport::Transport) writes only an [`Approved`] line, and only
+//! [`ReadOnlyGuard::approve`] makes one, so no caller can reach the adapter around these rules.
+//! Everything not on the allowlists below is refused, and the refusal says why.
+
+use std::fmt;
+
+/// Adapter commands taken as they are, after spaces are removed and letters uppercased.
+/// None of them writes the adapter's non-volatile memory.
+pub const ADAPTER_COMMANDS: &[&str] = &[
+    // Reset and framing.
+    "ATZ",
+    "ATWS",
+    "ATE0",
+    "ATL0",
+    "ATS0",
+    "ATS1",
+    "ATH1",
+    "ATCAF1",
+    // Raw frames while monitoring; requests are refused until ATCAF1 again.
+    "ATCAF0",
+    "ATCFC1",
+    // Identification and battery voltage.
+    "ATI",
+    "STI",
+    "STDI",
+    "STVR",
+    // Protocol: the two ISO 15765 11-bit presets and their two bus speeds.
+    "STP33",
+    "STP53",
+    "STPBR125000",
+    "STPBR500000",
+    "STPBRR",
+    "STPR",
+    "STPRS",
+    "STPO",
+    "STPC",
+    // Flow-control pairs.
+    "STCFCPC",
+    // Passive listening: receive-only mode, then monitor.
+    "STCMM0",
+    "STMA",
+];
+
+/// Adapter commands that take an argument, with the argument's form.
+pub const ADAPTER_COMMANDS_WITH_ARGUMENT: &[(&str, Argument)] = &[
+    ("ATSH", Argument::CanId),
+    ("ATCRA", Argument::CanIdPattern),
+    ("STCFCPA", Argument::CanIdPair),
+    ("STPTO", Argument::TimeoutMs),
+];
+
+/// Commands that save to the adapter's memory, refused with that reason. Any other command
+/// off the allowlist is refused too; this list only names the reason.
+pub const SAVES_TO_ADAPTER: &[&str] = &[
+    "ATSP", "ATPP", "ATSD", "STSATI", "STSDI", "STWBR", "STRSTNVM", "STSAVCAL", "STVCAL", "STBT",
+    "STSL",
+];
+
+/// Largest request sent: one ISO 15765 single frame, so the adapter never segments a request.
+pub const MAX_REQUEST_BYTES: usize = 7;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Argument {
+    /// Three hex digits, an 11-bit CAN ID.
+    CanId,
+    /// Three hex digits or X (don't care).
+    CanIdPattern,
+    /// Two 11-bit CAN IDs separated by a comma: transmit, receive.
+    CanIdPair,
+    /// Decimal milliseconds, 1 to 5000.
+    TimeoutMs,
+}
+
+/// A line the guard let through, as the adapter will receive it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Approved {
+    text: String,
+    bytes: Vec<u8>,
+    /// What the guard may allow once the adapter has this line.
+    widens: Option<Widen>,
+    /// Which approval this was, so a delivery after a later approval changes nothing.
+    seq: u64,
+}
+
+/// A state change that lets more lines through, so it waits for the line's delivery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Widen {
+    AutoFormatting,
+    Silent,
+    MonitoringOver,
+}
+
+impl Approved {
+    /// The normalised line: spaces removed, letters uppercased, no carriage return.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The bytes written to the adapter.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// An empty line repeats the adapter's last command.
+    Empty,
+    /// A character outside letters, digits, space and comma, a carriage return or line feed included.
+    Character(char),
+    /// A command that saves to the adapter's memory.
+    SavesToAdapter(String),
+    /// An adapter command not on the allowlist, or with an argument of the wrong form.
+    AdapterCommand(String),
+    /// Hex with an odd digit count: the adapter would read the last digit as a response count.
+    OddHex(String),
+    TooLong(usize),
+    /// A service not on the read allowlist.
+    Service {
+        sid: u8,
+        name: &'static str,
+    },
+    /// An allowed service in a form the allowlist does not hold.
+    Form {
+        sid: u8,
+        reason: &'static str,
+    },
+    /// A request before CAN auto formatting was set: without it the first byte would be sent as PCI.
+    NoAutoFormatting,
+    /// Monitoring before receive-only mode was set: in the default mode the adapter acknowledges frames.
+    NotSilent,
+    /// A line while the adapter is monitoring, or an interrupt while it is not.
+    Monitoring,
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Refusal::Empty => write!(f, "empty line (the adapter repeats its last command)"),
+            Refusal::Character(c) => write!(f, "character {c:?} is not allowed"),
+            Refusal::SavesToAdapter(c) => write!(f, "{c} saves to the adapter's memory"),
+            Refusal::AdapterCommand(c) => write!(f, "adapter command {c} is not on the allowlist"),
+            Refusal::OddHex(h) => write!(f, "request {h} has an odd digit count"),
+            Refusal::TooLong(n) => {
+                write!(
+                    f,
+                    "request of {n} bytes is over the {MAX_REQUEST_BYTES}-byte limit"
+                )
+            }
+            Refusal::Service { sid, name } => write!(f, "service 0x{sid:02X} ({name}) is refused"),
+            Refusal::Form { sid, reason } => write!(f, "service 0x{sid:02X}: {reason}"),
+            Refusal::NoAutoFormatting => write!(f, "request before ATCAF1"),
+            Refusal::NotSilent => write!(f, "STMA before STCMM0"),
+            Refusal::Monitoring => write!(f, "out of step with monitoring"),
+        }
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// The guard's state is what the adapter must have been told before a class of line is safe,
+/// kept on the safe side of what it may have been told: a flag narrows when the line that narrows
+/// it is approved, and widens only when the line that widens it is delivered with no approval
+/// since. So a write that fails leaves the narrower state: after a failed STMA or interrupt the
+/// adapter is taken as maybe monitoring.
+#[derive(Debug, Default)]
+pub struct ReadOnlyGuard {
+    auto_formatting: bool,
+    silent: bool,
+    /// The adapter may be monitoring: from an STMA's approval to an interrupt's delivery.
+    monitoring: bool,
+    approvals: u64,
+}
+
+impl ReadOnlyGuard {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn approve(&mut self, line: &str) -> Result<Approved, Refusal> {
+        if self.monitoring {
+            return Err(Refusal::Monitoring);
+        }
+        let text = normalise(line)?;
+        let widens = if text.starts_with("AT") || text.starts_with("ST") {
+            self.adapter_command(&text)?
+        } else {
+            self.request(&text)?;
+            None
+        };
+        let mut bytes = text.clone().into_bytes();
+        bytes.push(b'\r');
+        Ok(self.approved(text, bytes, widens))
+    }
+
+    /// The single space that stops monitoring; the adapter discards it.
+    pub fn approve_interrupt(&mut self) -> Result<Approved, Refusal> {
+        if !self.monitoring {
+            return Err(Refusal::Monitoring);
+        }
+        Ok(self.approved(" ".into(), vec![b' '], Some(Widen::MonitoringOver)))
+    }
+
+    fn approved(&mut self, text: String, bytes: Vec<u8>, widens: Option<Widen>) -> Approved {
+        self.approvals += 1;
+        Approved {
+            text,
+            bytes,
+            widens,
+            seq: self.approvals,
+        }
+    }
+
+    /// The transport took `line` whole, so what it tells the adapter now holds, unless another
+    /// line was approved after it.
+    pub fn delivered(&mut self, line: &Approved) {
+        if line.seq != self.approvals {
+            return;
+        }
+        match line.widens {
+            Some(Widen::AutoFormatting) => self.auto_formatting = true,
+            Some(Widen::Silent) => self.silent = true,
+            Some(Widen::MonitoringOver) => self.monitoring = false,
+            None => {}
+        }
+    }
+
+    /// The adapter left monitoring by itself (it printed its prompt).
+    pub fn monitoring_ended(&mut self) {
+        self.monitoring = false;
+    }
+
+    /// Whether the adapter may be monitoring: an STMA was approved and no interrupt delivered
+    /// since, nor the adapter's prompt seen.
+    pub fn monitoring(&self) -> bool {
+        self.monitoring
+    }
+
+    /// Checks an adapter command, narrows the state it narrows, and says what it widens.
+    fn adapter_command(&mut self, text: &str) -> Result<Option<Widen>, Refusal> {
+        let allowed = ADAPTER_COMMANDS.contains(&text)
+            || ADAPTER_COMMANDS_WITH_ARGUMENT
+                .iter()
+                .any(|(name, arg)| text.strip_prefix(name).is_some_and(|a| arg.accepts(a)));
+        if !allowed {
+            if text != "STSLEEP" && SAVES_TO_ADAPTER.iter().any(|p| text.starts_with(p)) {
+                return Err(Refusal::SavesToAdapter(text.to_string()));
+            }
+            return Err(Refusal::AdapterCommand(text.to_string()));
+        }
+        Ok(match text {
+            // A reset restores whatever defaults the adapter has stored, which may differ.
+            "ATZ" | "ATWS" => {
+                self.auto_formatting = false;
+                self.silent = false;
+                None
+            }
+            "ATCAF1" => Some(Widen::AutoFormatting),
+            "ATCAF0" => {
+                self.auto_formatting = false;
+                None
+            }
+            "STCMM0" => Some(Widen::Silent),
+            "STMA" if !self.silent => return Err(Refusal::NotSilent),
+            "STMA" => {
+                self.monitoring = true;
+                None
+            }
+            _ => None,
+        })
+    }
+
+    fn request(&self, text: &str) -> Result<(), Refusal> {
+        if !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Refusal::AdapterCommand(text.to_string()));
+        }
+        if !text.len().is_multiple_of(2) {
+            return Err(Refusal::OddHex(text.to_string()));
+        }
+        if !self.auto_formatting {
+            return Err(Refusal::NoAutoFormatting);
+        }
+        let bytes: Vec<u8> = (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap_or(0))
+            .collect();
+        check_request(&bytes)
+    }
+}
+
+/// The read allowlist for request bytes: OBD modes 01, 03, 07, 09, 0A and UDS 0x22, 0x19.
+pub fn check_request(bytes: &[u8]) -> Result<(), Refusal> {
+    if bytes.len() > MAX_REQUEST_BYTES {
+        return Err(Refusal::TooLong(bytes.len()));
+    }
+    let Some(&sid) = bytes.first() else {
+        return Err(Refusal::Empty);
+    };
+    let form = |reason| Err(Refusal::Form { sid, reason });
+    match (sid, bytes.len()) {
+        (0x01, 2..=7) => Ok(()),
+        (0x01, _) => form("mode 01 takes one to six PIDs"),
+        (0x03 | 0x07 | 0x0A, 1) => Ok(()),
+        (0x03 | 0x07 | 0x0A, _) => form("DTC modes take no data"),
+        (0x09, 2) => Ok(()),
+        (0x09, _) => form("mode 09 takes one PID"),
+        (0x22, 3 | 5 | 7) => Ok(()),
+        (0x22, _) => form("ReadDataByIdentifier takes one to three 2-byte DIDs"),
+        (0x19, _) => match (bytes.get(1), bytes.len()) {
+            (Some(0x01 | 0x02), 3) | (Some(0x03 | 0x0A), 2) | (Some(0x04 | 0x06), 6) => Ok(()),
+            _ => form("ReadDTCInformation sub-function or length not on the allowlist"),
+        },
+        _ => Err(Refusal::Service {
+            sid,
+            name: service_name(sid),
+        }),
+    }
+}
+
+/// Names for refusal messages only; the decision is the allowlist above.
+pub fn service_name(sid: u8) -> &'static str {
+    match sid {
+        0x02 => "OBD freeze frame",
+        0x04 => "OBD clear DTCs",
+        0x05 => "OBD oxygen sensor tests",
+        0x06 => "OBD on-board monitoring results",
+        0x08 => "OBD control of an on-board system",
+        0x10 => "DiagnosticSessionControl",
+        0x11 => "ECUReset",
+        0x14 => "ClearDiagnosticInformation",
+        0x23 => "ReadMemoryByAddress",
+        0x24 => "ReadScalingDataByIdentifier",
+        0x27 => "SecurityAccess",
+        0x28 => "CommunicationControl",
+        0x2A => "ReadDataByPeriodicIdentifier",
+        0x2C => "DynamicallyDefineDataIdentifier",
+        0x2E => "WriteDataByIdentifier",
+        0x2F => "InputOutputControlByIdentifier",
+        0x31 => "RoutineControl",
+        0x34 => "RequestDownload",
+        0x35 => "RequestUpload",
+        0x36 => "TransferData",
+        0x37 => "RequestTransferExit",
+        0x38 => "RequestFileTransfer",
+        0x3B => "WriteDataByLocalIdentifier",
+        0x3D => "WriteMemoryByAddress",
+        0x3E => "TesterPresent, not needed: every read runs in the default session",
+        0x85 => "ControlDTCSetting",
+        0x86 => "ResponseOnEvent",
+        0x87 => "LinkControl",
+        _ => "not a read on the allowlist",
+    }
+}
+
+impl Argument {
+    fn accepts(self, arg: &str) -> bool {
+        let id = |s: &str| s.len() == 3 && s.bytes().all(|b| b.is_ascii_hexdigit());
+        match self {
+            Argument::CanId => id(arg),
+            Argument::CanIdPattern => {
+                arg.len() == 3 && arg.bytes().all(|b| b.is_ascii_hexdigit() || b == b'X')
+            }
+            Argument::CanIdPair => arg.split_once(',').is_some_and(|(tx, rx)| id(tx) && id(rx)),
+            Argument::TimeoutMs => {
+                (1..=4).contains(&arg.len())
+                    && arg.bytes().all(|b| b.is_ascii_digit())
+                    && arg.parse::<u32>().is_ok_and(|ms| (1..=5000).contains(&ms))
+            }
+        }
+    }
+}
+
+/// The adapter ignores spaces and case, so the guard judges the line in that form and sends it so.
+fn normalise(line: &str) -> Result<String, Refusal> {
+    if let Some(c) = line
+        .chars()
+        .find(|c| !(c.is_ascii_alphanumeric() || *c == ' ' || *c == ','))
+    {
+        return Err(Refusal::Character(c));
+    }
+    let text: String = line
+        .chars()
+        .filter(|c| *c != ' ')
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    if text.is_empty() {
+        return Err(Refusal::Empty);
+    }
+    Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Approves a line and delivers it, as a write that succeeds does.
+    fn send(g: &mut ReadOnlyGuard, line: &str) {
+        let a = g.approve(line).unwrap();
+        g.delivered(&a);
+    }
+
+    fn ready() -> ReadOnlyGuard {
+        let mut g = ReadOnlyGuard::new();
+        send(&mut g, "ATCAF1");
+        g
+    }
+
+    fn refused(g: &mut ReadOnlyGuard, line: &str) -> Refusal {
+        match g.approve(line) {
+            Ok(a) => panic!("{line:?} was approved as {:?}", a.text()),
+            Err(r) => r,
+        }
+    }
+
+    #[test]
+    fn every_listed_adapter_command_passes() {
+        let mut g = ReadOnlyGuard::new();
+        for c in ADAPTER_COMMANDS.iter().filter(|c| **c != "STMA") {
+            assert!(g.approve(c).is_ok(), "{c}");
+        }
+        for c in [
+            "ATSH7E0",
+            "ATSH 7DF",
+            "ATCRA7EX",
+            "ATCRA72E",
+            "STCFCPA7E0,7E8",
+            "STPTO300",
+        ] {
+            assert!(g.approve(c).is_ok(), "{c}");
+        }
+    }
+
+    #[test]
+    fn approved_text_is_normalised_and_ends_in_cr() {
+        let a = ReadOnlyGuard::new().approve("at sh 7e0").unwrap();
+        assert_eq!(a.text(), "ATSH7E0");
+        assert_eq!(a.as_bytes(), b"ATSH7E0\r");
+    }
+
+    #[test]
+    fn allowed_reads_pass() {
+        let mut g = ready();
+        for r in [
+            "0100",
+            "010C0D",
+            "03",
+            "07",
+            "0A",
+            "0902",
+            "22F188",
+            "22DE00",
+            "22F188F113",
+            "1902FF",
+            "190108",
+            "1903",
+            "190A",
+            "1904123456FF",
+            "1906123456FF",
+            "22 F1 88",
+        ] {
+            assert!(g.approve(r).is_ok(), "{r}");
+        }
+    }
+
+    #[test]
+    fn session_control_is_refused() {
+        let mut g = ready();
+        for r in ["1001", "1002", "1003", "1081"] {
+            assert!(
+                matches!(refused(&mut g, r), Refusal::Service { sid: 0x10, .. }),
+                "{r}"
+            );
+        }
+    }
+
+    #[test]
+    fn security_access_is_refused() {
+        let mut g = ready();
+        for r in ["2701", "2702112233", "2703", "2704AABBCC"] {
+            assert!(
+                matches!(refused(&mut g, r), Refusal::Service { sid: 0x27, .. }),
+                "{r}"
+            );
+        }
+    }
+
+    #[test]
+    fn write_data_by_identifier_is_refused() {
+        let mut g = ready();
+        for r in ["2EDE00", "2EDE0011223344", "2E F1 90 31"] {
+            assert!(
+                matches!(refused(&mut g, r), Refusal::Service { sid: 0x2E, .. }),
+                "{r}"
+            );
+        }
+    }
+
+    #[test]
+    fn routine_control_is_refused() {
+        let mut g = ready();
+        assert!(matches!(
+            refused(&mut g, "3101FF00"),
+            Refusal::Service { sid: 0x31, .. }
+        ));
+    }
+
+    #[test]
+    fn ecu_reset_is_refused() {
+        let mut g = ready();
+        for r in ["1101", "1181", "1103"] {
+            assert!(
+                matches!(refused(&mut g, r), Refusal::Service { sid: 0x11, .. }),
+                "{r}"
+            );
+        }
+    }
+
+    #[test]
+    fn clear_dtcs_is_refused() {
+        let mut g = ready();
+        assert!(matches!(
+            refused(&mut g, "14FFFFFF"),
+            Refusal::Service { sid: 0x14, .. }
+        ));
+        assert!(matches!(
+            refused(&mut g, "04"),
+            Refusal::Service { sid: 0x04, .. }
+        ));
+    }
+
+    #[test]
+    fn transfer_services_are_refused() {
+        let mut g = ready();
+        for (r, sid) in [
+            ("340044", 0x34),
+            ("350044", 0x35),
+            ("360112", 0x36),
+            ("37", 0x37),
+        ] {
+            assert_eq!(
+                refused(&mut g, r),
+                Refusal::Service {
+                    sid,
+                    name: service_name(sid)
+                },
+                "{r}"
+            );
+        }
+    }
+
+    #[test]
+    fn tester_present_is_refused() {
+        let mut g = ready();
+        for r in ["3E00", "3E80"] {
+            assert!(
+                matches!(refused(&mut g, r), Refusal::Service { sid: 0x3E, .. }),
+                "{r}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_services_are_refused() {
+        let mut g = ready();
+        for r in [
+            "02000C",
+            "0600",
+            "0801",
+            "2F123403",
+            "3D11223344",
+            "8502",
+            "2800",
+            "23112233",
+        ] {
+            assert!(matches!(refused(&mut g, r), Refusal::Service { .. }), "{r}");
+        }
+    }
+
+    #[test]
+    fn allowed_services_in_other_forms_are_refused() {
+        let mut g = ready();
+        for r in [
+            "01", "0902FF", "0300", "22", "22F1", "22F188F1", "1902", "1914", "1982FF", "19",
+        ] {
+            assert!(matches!(refused(&mut g, r), Refusal::Form { .. }), "{r}");
+        }
+    }
+
+    #[test]
+    fn oversize_requests_are_refused() {
+        let mut g = ready();
+        assert_eq!(refused(&mut g, "22F188F113F18C11"), Refusal::TooLong(8));
+    }
+
+    #[test]
+    fn odd_hex_is_refused() {
+        let mut g = ready();
+        assert!(matches!(refused(&mut g, "22F1881"), Refusal::OddHex(_)));
+    }
+
+    #[test]
+    fn requests_wait_for_auto_formatting() {
+        let mut g = ReadOnlyGuard::new();
+        assert_eq!(refused(&mut g, "0100"), Refusal::NoAutoFormatting);
+        send(&mut g, "ATCAF1");
+        assert!(g.approve("0100").is_ok());
+        send(&mut g, "ATZ");
+        assert_eq!(refused(&mut g, "0100"), Refusal::NoAutoFormatting);
+        send(&mut g, "ATCAF1");
+        send(&mut g, "ATCAF0");
+        assert_eq!(refused(&mut g, "0100"), Refusal::NoAutoFormatting);
+        assert_eq!(refused(&mut g, "0110"), Refusal::NoAutoFormatting);
+    }
+
+    #[test]
+    fn a_line_that_widens_the_state_counts_only_once_delivered() {
+        let mut g = ReadOnlyGuard::new();
+        // A write that failed: ATCAF1 approved, never delivered.
+        let caf = g.approve("ATCAF1").unwrap();
+        assert_eq!(refused(&mut g, "0100"), Refusal::NoAutoFormatting);
+        g.delivered(&caf);
+        assert!(g.approve("0100").is_ok());
+        // A delivery after a later approval changes nothing.
+        let mut g = ReadOnlyGuard::new();
+        let caf = g.approve("ATCAF1").unwrap();
+        g.approve("ATI").unwrap();
+        g.delivered(&caf);
+        assert_eq!(refused(&mut g, "0100"), Refusal::NoAutoFormatting);
+        let mut g = ready();
+        let _undelivered = g.approve("STCMM0").unwrap();
+        assert_eq!(refused(&mut g, "STMA"), Refusal::NotSilent);
+    }
+
+    #[test]
+    fn monitoring_ends_only_when_the_interrupt_is_delivered() {
+        let mut g = ready();
+        send(&mut g, "STCMM0");
+        // An STMA whose write failed may have reached the adapter: taken as monitoring.
+        let _stma = g.approve("STMA").unwrap();
+        assert!(g.monitoring());
+        assert_eq!(refused(&mut g, "ATZ"), Refusal::Monitoring);
+        // An interrupt whose write failed leaves it so, and may be tried again.
+        let _failed = g.approve_interrupt().unwrap();
+        assert!(g.monitoring());
+        assert_eq!(refused(&mut g, "ATZ"), Refusal::Monitoring);
+        let stop = g.approve_interrupt().unwrap();
+        g.delivered(&stop);
+        assert!(!g.monitoring());
+        assert!(g.approve("ATZ").is_ok());
+    }
+
+    #[test]
+    fn line_breaks_and_other_characters_are_refused() {
+        let mut g = ready();
+        for (line, c) in [
+            ("22F188\r2EDE00", '\r'),
+            ("22F188\n", '\n'),
+            ("ATSH7E0|2E", '|'),
+            ("STPX h:7E0", ':'),
+            ("AT@3ABCDEFGHIJKL", '@'),
+            ("22F188\0", '\0'),
+        ] {
+            assert_eq!(refused(&mut g, line), Refusal::Character(c), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn empty_lines_are_refused() {
+        let mut g = ready();
+        assert_eq!(refused(&mut g, ""), Refusal::Empty);
+        assert_eq!(refused(&mut g, "   "), Refusal::Empty);
+    }
+
+    #[test]
+    fn commands_that_save_to_the_adapter_are_refused() {
+        let mut g = ReadOnlyGuard::new();
+        for c in [
+            "ATSP6",
+            "ATSP0",
+            "ATSP00",
+            "ATPP0CSV23",
+            "ATPP24OFF",
+            "ATPPFFON",
+            "ATSD12",
+            "STSATIX",
+            "STSDIX",
+            "STWBR",
+            "STRSTNVM",
+            "STSAVCAL",
+            "STVCAL 12",
+            "STBTDNX",
+            "STSLCS",
+        ] {
+            assert!(
+                matches!(refused(&mut g, c), Refusal::SavesToAdapter(_)),
+                "{c}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_adapter_commands_are_refused() {
+        let mut g = ReadOnlyGuard::new();
+        for c in [
+            "ATAL",
+            "ATCFC0",
+            "ATD",
+            "ATTP6",
+            "STP31",
+            "STP61",
+            "STPBR250000",
+            "STCSEGT1",
+            "STCMM1",
+            "STCMM2",
+            "STM",
+            "ATMA",
+            "STSLEEP",
+            "ATBRD08",
+            "STBR2000000",
+            "STSBR921600",
+            "ATSH7E",
+            "ATSH18DAF110",
+            "ATCRA",
+            "STCFCPA7E0",
+            "STPTO0",
+            "STPTO6000",
+            "STPTO99999",
+            "STUFC0",
+            "ATR0",
+            "STPPMA",
+        ] {
+            assert!(
+                matches!(refused(&mut g, c), Refusal::AdapterCommand(_)),
+                "{c}"
+            );
+        }
+    }
+
+    #[test]
+    fn monitoring_needs_receive_only_mode_and_ends_with_one_interrupt() {
+        let mut g = ready();
+        assert_eq!(refused(&mut g, "STMA"), Refusal::NotSilent);
+        assert_eq!(g.approve_interrupt(), Err(Refusal::Monitoring));
+        send(&mut g, "STCMM0");
+        send(&mut g, "STMA");
+        assert_eq!(refused(&mut g, "0100"), Refusal::Monitoring);
+        let stop = g.approve_interrupt().unwrap();
+        assert_eq!(stop.as_bytes(), b" ");
+        g.delivered(&stop);
+        assert_eq!(g.approve_interrupt(), Err(Refusal::Monitoring));
+        send(&mut g, "ATZ");
+        assert_eq!(refused(&mut g, "STMA"), Refusal::NotSilent);
+    }
+}

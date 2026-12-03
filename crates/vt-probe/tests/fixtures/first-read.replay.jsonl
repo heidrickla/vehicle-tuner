@@ -1,0 +1,179 @@
+# A first read of an F-150 subset (fixture-profile.json), written by hand from the formats in
+# docs/map/protocol.md section 8 and the FRPM: ATH1, ATCAF1, ATS0, so each frame prints as a
+# 3-digit ID, the PCI byte and data. Adapter strings, part numbers and DTCs are invented. A final consecutive frame is
+# padded to 8 bytes with 00, as every F-150 module pads it.
+# The FCIM's DE00 data is the factory file's block 7A7-01 (data bytes only, checksums left
+# off), so the lines the probe derives must carry the factory checksums D1, 31, 00 and B3.
+#
+# Adapter init and identification.
+{"tx":"ATZ\r"}
+{"rx":"ATZ\r\r\rELM327 v1.4b\r\r>"}
+{"tx":"ATE0\r"}
+{"rx":"ATE0\rOK\r\r>"}
+{"tx":"ATL0\r"}
+{"rx":"OK\r\r>"}
+{"tx":"ATS0\r"}
+{"rx":"OK\r\r>"}
+{"tx":"ATH1\r"}
+{"rx":"OK\r\r>"}
+{"tx":"ATCAF1\r"}
+{"rx":"OK\r\r>"}
+{"tx":"ATCFC1\r"}
+{"rx":"OK\r\r>"}
+{"tx":"ATI\r"}
+{"rx":"ELM327 v1.4b\r\r>"}
+{"tx":"STI\r"}
+{"rx":"STN1151 v4.2.1\r\r>"}
+{"tx":"STDI\r"}
+{"rx":"OBDLink MX r2.1\r\r>"}
+{"tx":"STVR\r"}
+{"rx":"12.48\r\r>"}
+#
+# HS-CAN: one bit rate in the profile, so no listen.
+{"tx":"STP33\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STPBR500000\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STPBRR\r"}
+{"rx":"500000\r\r>"}
+{"tx":"STPRS\r"}
+{"rx":"ISO 15765, 11-bit Tx, 500kbps, DLC=8\r\r>"}
+{"tx":"STPTO300\r"}
+{"rx":"OK\r\r>"}
+#
+# OBD on the PCM: VIN (mode 09 PID 02, three frames), then the supported mode 01 PIDs.
+{"tx":"ATSH7E0\r"}
+{"rx":"OK\r\r>"}
+{"tx":"ATCRA7E8\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STCFCPC\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STCFCPA7E0,7E8\r"}
+{"rx":"OK\r\r>"}
+{"tx":"0902\r"}
+{"rx":"7E81014490201314654\r7E82145573143503447\r"}
+{"rx":"7E8224B463132333435\r\r>"}
+{"tx":"0100\r"}
+{"rx":"7E8064100BE1FA813\r\r>"}
+{"tx":"0120\r"}
+{"rx":"7E80641209015B014\r\r>"}
+#
+# FCIM 7A7, bus unknown, tried on HS: found.
+{"tx":"ATSH7A7\r"}
+{"rx":"OK\r\r>"}
+{"tx":"ATCRA7AF\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STCFCPC\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STCFCPA7A7,7AF\r"}
+{"rx":"OK\r\r>"}
+{"tx":"22F188\r"}
+{"rx":"7AF101162F188464958\r7AF21542D3134473337\r7AF22312D4142000000\r\r>"}
+{"tx":"22F113\r"}
+{"rx":"7AF0762F11341423132\r\r>"}
+# DE00 answers response-pending first, then 19 bytes in three frames, padding on the last.
+{"tx":"22DE00\r"}
+{"rx":"7AF037F2278\r"}
+{"rx":"7AF101362DE00002001\r7AF2100000000008000\r7AF22600058504600AA\r\r>"}
+{"tx":"22DE01\r"}
+{"rx":"7AF037F2231\r\r>"}
+{"tx":"1902FF\r"}
+{"rx":"7AF075902FFF000492F\r\r>"}
+#
+# DDM 740, bus unknown: silent on HS.
+{"tx":"ATSH740\r"}
+{"rx":"OK\r\r>"}
+{"tx":"ATCRA748\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STCFCPC\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STCFCPA740,748\r"}
+{"rx":"OK\r\r>"}
+{"tx":"22F188\r"}
+{"rx":"NO DATA\r\r>"}
+#
+# PCM 7E0 on HS: no as-built DIDs, no DTCs.
+{"tx":"ATSH7E0\r"}
+{"rx":"OK\r\r>"}
+{"tx":"ATCRA7E8\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STCFCPC\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STCFCPA7E0,7E8\r"}
+{"rx":"OK\r\r>"}
+{"tx":"22F188\r"}
+{"rx":"7E8101162F188464958\r7E821542D3132413635\r7E822302D4141000000\r\r>"}
+{"tx":"22F113\r"}
+{"rx":"7E8037F2231\r\r>"}
+{"tx":"22DE00\r"}
+{"rx":"7E8037F2231\r\r>"}
+{"tx":"1902FF\r"}
+{"rx":"7E8035902FF\r\r>"}
+#
+# MS-CAN: two bit rates, so listen at each in receive-only mode. 125 kbps is silent.
+{"tx":"STP53\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STPBR125000\r"}
+{"rx":"OK\r\r>"}
+{"tx":"ATCAF0\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STCMM0\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STMA\r"}
+{"tx":" "}
+{"rx":"STOPPED\r\r>"}
+{"tx":"ATCAF1\r"}
+{"rx":"OK\r\r>"}
+# 500 kbps carries traffic.
+{"tx":"STP53\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STPBR500000\r"}
+{"rx":"OK\r\r>"}
+{"tx":"ATCAF0\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STCMM0\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STMA\r"}
+{"rx":"4300102030405060708\r3B10800000000000000\r"}
+{"tx":" "}
+{"rx":"STOPPED\r\r>"}
+{"tx":"ATCAF1\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STPBRR\r"}
+{"rx":"500000\r\r>"}
+{"tx":"STPRS\r"}
+{"rx":"ISO 15765, 11-bit Tx, 125kbps, DLC=8\r\r>"}
+{"tx":"STPTO300\r"}
+{"rx":"OK\r\r>"}
+#
+# ACM 727 on MS.
+{"tx":"ATSH727\r"}
+{"rx":"OK\r\r>"}
+{"tx":"ATCRA72F\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STCFCPC\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STCFCPA727,72F\r"}
+{"rx":"OK\r\r>"}
+{"tx":"22F188\r"}
+{"rx":"72F0562F1885231\r\r>"}
+{"tx":"22F113\r"}
+{"rx":"72F037F2231\r\r>"}
+{"tx":"22DE00\r"}
+{"rx":"72F100862DE00112233\r72F2144550000000000\r\r>"}
+{"tx":"22DE01\r"}
+{"rx":"72F037F2231\r\r>"}
+{"tx":"1902FF\r"}
+{"rx":"72F100B5902FF9A0100\r72F2128C155132F0000\r\r>"}
+#
+# DDM 740 tried again on MS: silent there too.
+{"tx":"ATSH740\r"}
+{"rx":"OK\r\r>"}
+{"tx":"ATCRA748\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STCFCPC\r"}
+{"rx":"OK\r\r>"}
+{"tx":"STCFCPA740,748\r"}
+{"rx":"OK\r\r>"}
+{"tx":"22F188\r"}
+{"rx":"NO DATA\r\r>"}

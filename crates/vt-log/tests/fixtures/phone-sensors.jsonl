@@ -1,0 +1,7 @@
+{"type":"start","format":"vt-phone-sensors","version":1,"app":"0.2.0","model":"Google Pixel 11 Pro XL","mono_ns":1000000000,"utc_ms":1793275232000}
+{"type":"sensors","mono_ns":1000000000,"utc_ms":1793275232000,"sensors":[{"id":"accel","state":"on","hz":100,"name":"LSM6DSV Accelerometer","vendor":"STMicro"},{"id":"gps","state":"off","why":"location permission refused"}]}
+{"type":"batch","id":"accel","mono_ns":1000000000,"utc_ms":1793275232000,"samples":[[0,0.123,9.807,0],[10012,0.125,9.8,0]]}
+{"type":"batch","id":"pressure","mono_ns":1000000000,"utc_ms":1793275232000,"samples":[[0,985.432]]}
+{"type":"fix","mono_ns":1500000000,"utc_ms":1793275232400,"lat":38.9012345,"lon":-94.6054321,"acc_m":3.8,"alt_m":287.25,"speed_mps":28.5,"speed_acc_mps":0.25,"bearing_deg":271.5,"sats":21}
+{"type":"gnss","mono_ns":1600000000,"utc_ms":1793275232500,"in_view":34,"used":21,"cn0_used":31.5}
+{"type":"dropped","mono_ns":1700000000,"utc_ms":1793275232600,"lines":7}

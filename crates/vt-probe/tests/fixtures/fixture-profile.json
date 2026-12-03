@@ -1,0 +1,18 @@
+{
+  "id": "fixture-f150",
+  "name": "F-150 subset for the hand-written replay",
+  "sources": ["crates/vt-probe/tests/fixtures/first-read.replay.jsonl"],
+  "buses": [
+    { "id": "hs", "name": "HS-CAN", "pins": "6/14", "preset": 33, "bauds": [500000] },
+    { "id": "ms", "name": "MS-CAN", "pins": "3/11", "preset": 53, "bauds": [125000, 500000] }
+  ],
+  "obd": { "request": "7E0", "response": "7E8", "bus": "hs" },
+  "identification_dids": ["F188", "F113"],
+  "as_built": { "first_did": "DE00", "max_blocks": 8 },
+  "modules": [
+    { "name": "FCIM", "request": "7A7", "response": "7AF", "bus": null, "source": "bus unknown: tried on HS first" },
+    { "name": "ACM", "request": "727", "response": "72F", "bus": "ms", "source": "MS only" },
+    { "name": "DDM", "request": "740", "response": "748", "bus": null, "source": "answers on neither bus" },
+    { "name": "PCM", "request": "7E0", "response": "7E8", "bus": "hs", "source": "HS" }
+  ]
+}

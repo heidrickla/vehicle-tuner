@@ -1,0 +1,17 @@
+[package]
+name = "vt-probe"
+version = "0.2.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "First read of one vehicle: adapter identity, VIN, identification and as-built DIDs and DTCs of every module, as a JSON snapshot"
+
+[[bin]]
+name = "vt-probe"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+vt-diag = { version = "0.2.0", path = "../vt-diag" }
+vt-link = { version = "0.2.0", path = "../vt-link" }

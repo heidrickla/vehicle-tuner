@@ -1,0 +1,41 @@
+{
+  "id": "ford-f150-2016",
+  "name": "2016 Ford F-150 XLT Sport 2.7L EcoBoost (VIN 1FTEW1CP4GKF12345)",
+  "vin": "1FTEW1CP4GKF12345",
+  "sources": [
+    "Module list: the truck's factory as-built file (data/source/factory.ab), its NODEID entries and module lines",
+    "IDs, response offset and buses: docs/map/network.md sections 1 to 3",
+    "Bus presets and speeds: docs/map/protocol.md section 8 (STP 33; STP 53 at 125 kbps, or STPBR 500000)",
+    "Identification DIDs: docs/map/protocol.md section 7 (F111, F113, F124, F188, F190, F197) and the NODEID DIDs in the factory file",
+    "Tire circumference: BCM 726-12-01 tire value 0A8F (2703 mm rolling circumference) in the baseline read of 2026-10-29"
+  ],
+  "buses": [
+    { "id": "hs", "name": "HS-CAN", "pins": "6/14", "preset": 33, "bauds": [500000] },
+    { "id": "ms", "name": "MS-CAN", "pins": "3/11", "preset": 53, "bauds": [125000, 500000] }
+  ],
+  "obd": { "request": "7E0", "response": "7E8", "bus": "hs" },
+  "identification_dids": ["F188", "F110", "F111", "F113", "F124", "F18C", "F190", "F197"],
+  "as_built": { "first_did": "DE00", "max_blocks": 128 },
+  "tire_circumference_mm": 2703,
+  "modules": [
+    { "name": "FCIM", "request": "7A7", "response": "7AF", "bus": null, "extra_identification_dids": ["F10A"], "source": "network.md: bus unknown" },
+    { "name": "APIM", "request": "7D0", "response": "7D8", "bus": "hs", "extra_identification_dids": ["F10A", "F12B", "F12C", "F141", "F142", "F16B", "F1D0", "F1D1"], "source": "network.md: found in the HS pass on 2016 trucks" },
+    { "name": "GWM", "request": "716", "response": "71E", "bus": null, "extra_identification_dids": ["F10A"], "source": "network.md: the gateway; diagnostic address unverified for 2015-2017" },
+    { "name": "IPC", "request": "720", "response": "728", "bus": null, "source": "network.md: HS1 on a 2019 truck, not seen in the HS pass on one 2016 truck" },
+    { "name": "SCCM", "request": "724", "response": "72C", "bus": null, "source": "network.md: bus unknown" },
+    { "name": "BCM", "request": "726", "response": "72E", "bus": "hs", "extra_identification_dids": ["F10A", "F129", "F12A", "F12D", "F16B", "F16C", "F16D", "F16E", "F17D"], "source": "network.md: HS1, reached in the HS pass" },
+    { "name": "ACM", "request": "727", "response": "72F", "bus": "ms", "extra_identification_dids": ["F125"], "source": "network.md: MS-CAN per the FORScan administrator" },
+    { "name": "PSCM", "request": "730", "response": "738", "bus": null, "extra_identification_dids": ["F10A", "F18A"], "source": "network.md: HS1, but silent on 6/14 with the ignition on (read 2026-10-29), so both buses are tried" },
+    { "name": "PAM", "request": "736", "response": "73E", "bus": "hs", "extra_identification_dids": ["F10A"], "source": "network.md: found in the HS pass on two 2016 trucks" },
+    { "name": "RCM", "request": "737", "response": "73F", "bus": null, "source": "network.md: HS1, but silent on 6/14 with the ignition on (read 2026-10-29), so both buses are tried" },
+    { "name": "DDM", "request": "740", "response": "748", "bus": null, "extra_identification_dids": ["F10A"], "source": "network.md: bus unknown" },
+    { "name": "PDM", "request": "741", "response": "749", "bus": null, "extra_identification_dids": ["F10A"], "source": "network.md: bus unknown" },
+    { "name": null, "request": "746", "response": "74E", "bus": null, "source": "factory as-built only; the map names no module at 746" },
+    { "name": "OCS", "request": "751", "response": "759", "bus": null, "source": "network.md: HS1, but silent on 6/14 with the ignition on (read 2026-10-29), so both buses are tried" },
+    { "name": null, "request": "756", "response": "75E", "bus": null, "extra_identification_dids": ["F191"], "source": "factory as-built NODEID only; the map names no module at 756" },
+    { "name": "ABS", "request": "760", "response": "768", "bus": null, "extra_identification_dids": ["F10A"], "source": "network.md: HS1, but silent on 6/14 with the ignition on (read 2026-10-29), so both buses are tried" },
+    { "name": null, "request": "765", "response": "76D", "bus": null, "source": "factory as-built NODEID only; the map names no module at 765 (the Mondeo catalog's OCS address)" },
+    { "name": "TRM", "request": "791", "response": "799", "bus": null, "source": "network.md: bus unknown" },
+    { "name": "PCM", "request": "7E0", "response": "7E8", "bus": "hs", "source": "network.md: HS1; runs the 6R80, so no TCM at 7E1" }
+  ]
+}

@@ -1,0 +1,15 @@
+[package]
+name = "vt-diag"
+version = "0.2.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Diagnostic layer: OBD and UDS reads with response parsing, and vehicle profiles"
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+vt-link = { version = "0.2.0", path = "../vt-link" }
+
+[dev-dependencies]
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }

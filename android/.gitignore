@@ -1,0 +1,7 @@
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+# Builds no longer read it; ignored so a copy left from the old pairing route is never staged.
+relay.properties

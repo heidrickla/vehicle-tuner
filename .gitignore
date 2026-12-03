@@ -1,0 +1,9 @@
+/target/
+/data/source/
+CLAUDE.md
+AGENTS.md
+settings.local.json
+/tools/install-phone-app.env
+CONTRIBUTING.md
+.cursorrules
+/.claude/

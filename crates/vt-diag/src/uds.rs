@@ -1,0 +1,86 @@
+//! UDS reads: 0x22 ReadDataByIdentifier and 0x19 ReadDTCInformation.
+
+use crate::response::{DiagError, Read, read_with, request};
+use vt_link::{Link, Transport};
+
+pub const READ_DATA_BY_IDENTIFIER: u8 = 0x22;
+pub const READ_DTC_INFORMATION: u8 = 0x19;
+pub const REPORT_DTC_BY_STATUS_MASK: u8 = 0x02;
+
+/// Reads one DID; the value is the bytes after `62 <DID>`.
+pub fn read_did<T: Transport>(link: &mut Link<T>, did: u16) -> Result<Read<Vec<u8>>, DiagError> {
+    let [hi, lo] = did.to_be_bytes();
+    let payload = [READ_DATA_BY_IDENTIFIER, hi, lo];
+    let outcome = request(link, &payload)?;
+    read_with(&payload, outcome, 3, |v| Ok(v.to_vec()))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DtcReport {
+    pub availability_mask: u8,
+    pub records: Vec<DtcRecord>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DtcRecord {
+    /// Two code bytes and the failure type byte.
+    pub code: [u8; 3],
+    pub status: u8,
+}
+
+/// `19 02 <mask>`: every DTC whose status matches the mask (FF for all).
+pub fn read_dtcs_by_status<T: Transport>(
+    link: &mut Link<T>,
+    mask: u8,
+) -> Result<Read<DtcReport>, DiagError> {
+    let payload = [READ_DTC_INFORMATION, REPORT_DTC_BY_STATUS_MASK, mask];
+    let outcome = request(link, &payload)?;
+    read_with(&payload, outcome, 2, parse_dtc_report)
+}
+
+/// The part of `59 02 ...` after the sub-function: availability mask, then 4-byte records.
+pub fn parse_dtc_report(rest: &[u8]) -> Result<DtcReport, &'static str> {
+    let (&availability_mask, records) = rest.split_first().ok_or("no availability mask")?;
+    if !records.len().is_multiple_of(4) {
+        return Err("DTC records are not whole 4-byte records");
+    }
+    Ok(DtcReport {
+        availability_mask,
+        records: records
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&[a, b, c, status]| DtcRecord {
+                code: [a, b, c],
+                status,
+            })
+            .collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dtc_reports_parse() {
+        let r = parse_dtc_report(&[0xFF, 0x9A, 0x01, 0x00, 0x28, 0xC1, 0x55, 0x13, 0x2F]).unwrap();
+        assert_eq!(r.availability_mask, 0xFF);
+        assert_eq!(
+            r.records,
+            vec![
+                DtcRecord {
+                    code: [0x9A, 0x01, 0x00],
+                    status: 0x28
+                },
+                DtcRecord {
+                    code: [0xC1, 0x55, 0x13],
+                    status: 0x2F
+                }
+            ]
+        );
+        assert_eq!(parse_dtc_report(&[0x7F]).unwrap().records, vec![]);
+        assert!(parse_dtc_report(&[]).is_err());
+        assert!(parse_dtc_report(&[0xFF, 1, 2, 3]).is_err());
+    }
+}
