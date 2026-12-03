@@ -162,6 +162,10 @@ fn every_read_holds_a_bounded_amount_however_much_comes() {
         "an answer past the limit with its prompt",
         peak_growth(|| {
             let mut l = link(vec![answer]);
+            // TooLong is decided at the prompt, so the whole stream has to arrive before the
+            // deadline: a 200 ms one turned this into a Timeout on a slow runner. The prompt
+            // case gets a deadline no stream reaches; the timeout cases keep the short one.
+            l.timeouts.command = Duration::from_secs(30);
             let r = l.query("ATI");
             assert!(matches!(r, Err(LinkError::TooLong { .. })), "{}", short(&r));
             streamed(&l)
