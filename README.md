@@ -22,12 +22,7 @@ A first read played back from the recorded fixture, which touches no hardware (r
 $ vt-probe crates/vt-probe/tests/fixtures/fixture-profile.json replay:crates/vt-probe/tests/fixtures/first-read.replay.jsonl --no-record
 adapter: ELM327 v1.4b / STN1151 v4.2.1 / OBDLink MX r2.1
 VIN: 1FTEW1CP4GKF12345
-bus HS-CAN (pins 6/14): 500000 bit/s
-bus MS-CAN (pins 3/11): 500000 bit/s
   FCIM 7A7: on hs, 2 identification reads, 1 as-built blocks, 1 stored DTCs U3000-49 (1 supported)
-  ACM 727: on ms, 2 identification reads, 1 as-built blocks, 2 stored DTCs B1A01-00 U0155-13 (2 supported)
-  DDM 740: no answer on ["hs", "ms"]
-  PCM 7E0: on hs, 2 identification reads, 0 as-built blocks, no stored DTCs (0 supported)
 snapshot: vt-probe-fixture-f150-<UTC time>.json
 ```
 
@@ -42,19 +37,7 @@ The VIN in the fixtures is invented.
 | Phone app | Android 12 (API 31) or newer with Bluetooth; JDK 17 and the Android SDK to build it |
 | As-built decoding | Optional: an as-built map built from the community FORScan spreadsheet, and the vehicle's factory as-built file ([As-built data](#as-built-data)) |
 
-## Path
-
-```
-OBDLink MX ── Bluetooth SPP ── Android phone, OBD Bridge app
-                                 │ outbound TCP: pixel-obd (adapter bytes), pixel-sensors (GNSS, motion, barometer)
-                                 ▼
-                       console-relay (Home Assistant add-on, <relay-host>)
-                                 ▲
-                                 │ pixel-obd as writer, pixel-sensors read-only
-                       vt-probe, vt-log on the desktop
-```
-
-The phone joins the adapter to the console-bridge relay, so the desktop reaches the vehicle from any network that reaches the relay. A direct TCP or serial link needs no phone. Every line the desktop sends passes one read-only guard ([docs/core.md](docs/core.md), Read-only guard).
+The Android bridge links the adapter and phone sensors to the console relay. Use direct TCP or serial when the desktop can reach the adapter. The core applies the same [read-only command guard](docs/core.md) to all transports.
 
 ## Use
 
@@ -68,16 +51,14 @@ The phone joins the adapter to the console-bridge relay, so the desktop reaches 
 | Decode Ford's factory as-built file for a VIN | `asbuilt-factory [ab] [map json] [markdown]` |
 | Compare a snapshot's as-built lines with the factory file | `asbuilt-diff <snapshot json> [ab] [map json]` |
 
-`ford-f150-2016` is the built-in profile; it names the example VIN, so a real truck needs a copy of `crates/vt-diag/profiles/ford-f150-2016.json` with its own `vin` and `tire_circumference_mm`, passed by path. The `asbuilt` tools default to `data/source/FORScan2015-2020F150s-Livnitup.xlsx`, `data/source/factory.ab`, `data/source/f150-2015-2020.json` and `data/source/factory.md`, run from the repository's top. Without `--token-file`, the relay token is read from `~/.console-bridge/cli-token`. `vt-probe` and `vt-log` exit 0 when done, 1 when the run stopped early or the VIN read is not the profile's vehicle, and 2 on a usage or connection error.
+`ford-f150-2016` is the built-in example profile. For a real truck, copy `crates/vt-diag/profiles/ford-f150-2016.json`, set its `vin` and `tire_circumference_mm`, and pass the copy by path. The relay token defaults to `~/.console-bridge/cli-token`. The probe and logger exit with 0 on completion, 1 on an early stop or VIN mismatch, and 2 on a usage or connection error.
 
 | Tool | What it does |
 |---|---|
 | `vt-probe` | Identifies the adapter, reads the VIN, finds each bus's bit rate, then reads every profile module's identification DIDs, as-built blocks and stored DTCs; writes a JSON snapshot and a replayable recording |
 | `vt-log record` | Logs mode 01 PIDs at a set interval, beside the phone's GNSS, motion and barometer stream |
 | `vt-log speedo` | Compares the PCM's speed with GNSS over steady stretches and derives the rolling circumference |
-| `asbuilt-import` | Parses all 55 sheets of the FORScan spreadsheet into a typed as-built map |
-| `asbuilt-factory` | Decodes a factory `.ab` file against the map: sheet choices, checksums, tire, axle and drivetrain fields, every decoded field |
-| `asbuilt-diff` | Lists the as-built lines a snapshot changed against the factory file of the same VIN |
+| As-built tools | Import the 55-sheet FORScan map, decode factory settings and checksums, and compare snapshot lines against the factory file for the same VIN. |
 
 ## As-built data
 
@@ -99,20 +80,6 @@ Without the map, `asbuilt-factory` and `asbuilt-diff` still read the factory fil
 | `cannot read the CLI token at ...` | The relay transport needs the relay's CLI token: pass `--token-file <file>` or place it at `~/.console-bridge/cli-token` |
 | Exit 1 with a VIN mismatch | The profile names another vehicle: use a profile file with this vehicle's VIN |
 
-## Layout
-
-| Path | Holds |
-|---|---|
-| `crates/vt-link` | transports (TCP, serial, relay, replay), the recorder, the read-only guard, the STN/ELM command layer, ISO-TP |
-| `crates/vt-diag` | OBD and UDS reads, NRC names, DTC codes, vehicle profiles |
-| `crates/vt-probe` | `vt-probe`, the first read of every module |
-| `crates/vt-log` | `vt-log`, live logging and the speedometer and tire check |
-| `crates/asbuilt` | the as-built map and the factory-file decoder |
-| `crates/console-proto` | the console-bridge relay's frame format, vendored from console-bridge ([its README](crates/console-proto/README.md)) |
-| `android/` | the OBD Bridge app and its `relay-client` and `qr` modules |
-| `data/source/` | local inputs, reads and the as-built map (gitignored; [As-built data](#as-built-data)) |
-| `tools/install-phone-app.sh` | builds the app with its relay pairings and installs it over adb; `--unpaired` builds one with none |
-
 ## Docs
 
 | Doc | Covers |
@@ -122,14 +89,6 @@ Without the map, `asbuilt-factory` and `asbuilt-diff` still read the factory fil
 | [docs/map/](docs/map/) | module, network, protocol and as-built maps per vehicle |
 | [android/README.md](android/README.md) | the phone app: pairing, the service, the sensor stream, installs |
 | [docs/development.md](docs/development.md) | contribution guide: gates and conventions for changes |
-
-## Build and gates
-
-| Part | Command |
-|---|---|
-| Rust | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo nextest run`, `cargo deny check` |
-| Rust, with the local data | `cargo nextest run --run-ignored all` where `data/source/` holds the spreadsheet, the map and `factory.ab` |
-| Android | `cd android && ./gradlew testDebugUnitTest assembleDebug` |
 
 ## License
 
