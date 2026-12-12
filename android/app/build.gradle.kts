@@ -11,7 +11,11 @@ fun relayValue(key: String) = "\"" + (System.getenv(key) ?: "").trim() + "\""
 
 android {
     namespace = "com.heidrickla.vehicletuner.bridge"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.heidrickla.vehicletuner.bridge"
@@ -52,7 +56,7 @@ tasks.withType<Test>().configureEach {
 dependencies {
     implementation(project(":relay-client"))
     implementation(project(":qr"))
-    implementation(platform("androidx.compose:compose-bom:2026.09.00"))
+    implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.core:core-ktx:1.15.0")
