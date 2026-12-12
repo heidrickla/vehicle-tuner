@@ -11,7 +11,11 @@ fun relayValue(key: String) = "\"" + (System.getenv(key) ?: "").trim() + "\""
 
 android {
     namespace = "com.heidrickla.vehicletuner.bridge"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 1
+        }
+    }
 
     defaultConfig {
         applicationId = "com.heidrickla.vehicletuner.bridge"
