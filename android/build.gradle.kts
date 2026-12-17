@@ -1,7 +1,7 @@
 plugins {
     id("com.android.application") version "9.5.3" apply false
     id("com.android.library") version "9.5.3" apply false
-    id("org.jetbrains.kotlin.plugin.compose") version "2.4.21" apply false
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0" apply false
 }
 
 // A build that carries the relay token goes outside the checkout (-PbuildRoot), so no file in the tree holds it.
