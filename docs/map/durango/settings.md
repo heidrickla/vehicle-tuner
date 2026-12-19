@@ -20,7 +20,9 @@ These modules answered on the first read, so their features exist on this vehicl
 
 The owner confirms the vehicle also has rear park assist with sensors, the backup camera, side mirrors that tilt down in reverse, rear radar, and automatic braking when backing toward an object (2026-12-18). The park assist module (PTS, 0x762) and the blind-spot sensors (0x791 and 0x799) did not answer at those addresses, so on this vehicle those parts use other addresses. The addresses come from a Pacifica list, so the read proves only that they're wrong here, not that the parts are missing. A sweep of the ID range on both buses would find the right ones.
 
-These did not answer either, and nothing yet says they are fitted: adaptive cruise radar, forward camera, AWD transfer case control, trailer brake module, active damping, headlamp leveling, intrusion alarm module, amplifier and rear-seat screens. A setting that depends on one of those is marked "not seen on the test vehicle" below.
+The owner reports no adaptive cruise, front radar or forward collision warning (2026-12-18), which matches the radar and forward camera not answering.
+
+These did not answer either, and nothing yet says they are fitted: AWD transfer case control, trailer brake module, active damping, headlamp leveling, intrusion alarm module, amplifier and rear-seat screens. A setting that depends on one of those is marked "not seen on the test vehicle" below.
 
 ## 2. Module settings (changed with the tool)
 
@@ -110,8 +112,8 @@ From the 2020 Durango owner's manual (Uconnect 4), the same body generation. The
 | Clock | Time format | 12 hour / 24 hour |
 | Camera | ParkView Backup Camera Delay | On / Off |
 | Camera | Active guide lines | On / Off |
-| Safety | Forward Collision Warning | Off / Warning Only / Warning & Braking (not seen on the test vehicle) |
-| Safety | Forward Collision Warning Sensitivity | Far / Med / Near (not seen on the test vehicle) |
+| Safety | Forward Collision Warning | Off / Warning Only / Warning & Braking (not fitted on the test vehicle) |
+| Safety | Forward Collision Warning Sensitivity | Far / Med / Near (not fitted on the test vehicle) |
 | Safety | ParkSense | Off / Sound Only / Sound & Display (fitted on the test vehicle) |
 | Safety | Front and Rear ParkSense Volume | Low / Medium / High |
 | Safety | Rear ParkSense Braking Assist | On / Off (fitted on the test vehicle) |
