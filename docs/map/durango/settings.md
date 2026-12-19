@@ -18,7 +18,7 @@ These modules answered on the first read, so their features exist on this vehicl
 - front climate, rear climate, the integrated center stack and the radio;
 - both door modules, memory seats, heated seats and a power liftgate.
 
-The owner confirms the vehicle also has rear park assist with sensors, the backup camera, side mirrors that tilt down in reverse, rear radar, and automatic braking when backing toward an object (2026-12-18). The park assist module (PTS, 0x762) and the blind-spot sensors (0x791 and 0x799) did not answer at those addresses, so on this vehicle those parts use other addresses. The addresses come from a Pacifica list, so the read proves only that they're wrong here, not that the parts are missing. A sweep of the ID range on both buses would find the right ones.
+The owner confirms the vehicle also has rear park assist with sensors, the backup camera, side mirrors that tilt down in reverse, rear radar, and automatic braking when backing toward an object (2026-12-18). A sweep of every ID from 0x700 to 0x7E7 on both buses (2026-12-19) found the park assist module (PTS) at 0x762 on CAN-C, where the first read had missed it (it answers slowly, with response-pending replies). No other module answered there, so no blind-spot or rear cross-path radar module was found: Rear ParkSense Braking Assist uses the ParkSense sensors with the ABS, not a separate radar.
 
 The owner reports no adaptive cruise, front radar or forward collision warning (2026-12-18), which matches the radar and forward camera not answering.
 
@@ -117,7 +117,7 @@ From the 2020 Durango owner's manual (Uconnect 4), the same body generation. The
 | Safety | ParkSense | Off / Sound Only / Sound & Display (fitted on the test vehicle) |
 | Safety | Front and Rear ParkSense Volume | Low / Medium / High |
 | Safety | Rear ParkSense Braking Assist | On / Off (fitted on the test vehicle) |
-| Safety | Blind Spot Alert | Off / Lights / Lights & Chime (the test vehicle has rear radar; whether it does blind-spot alerts is not confirmed) |
+| Safety | Blind Spot Alert | Off / Lights / Lights & Chime (no blind-spot module answered the sweep on the test vehicle) |
 | Safety | Hill Start Assist | On / Off |
 | Safety | Paddle Shifters | On / Off |
 | Mirrors & Wipers | Tilt Side Mirrors in Reverse | On / Off |
