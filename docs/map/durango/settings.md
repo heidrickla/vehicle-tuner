@@ -18,7 +18,9 @@ These modules answered on the first read, so their features exist on this vehicl
 - front climate, rear climate, the integrated center stack and the radio;
 - both door modules, memory seats, heated seats and a power liftgate.
 
-These did not answer, so the vehicle most likely lacks them: adaptive cruise radar, forward camera, blind-spot sensors, park assist, AWD transfer case control, trailer brake module, active damping, headlamp leveling, intrusion alarm module, amplifier and rear-seat screens. That reading is only as good as the addresses in network.md, several of which are single-source. A setting that depends on one of those parts is marked "needs hardware the test vehicle lacks" below.
+The owner confirms the vehicle also has rear park assist with sensors, the backup camera, side mirrors that tilt down in reverse, rear radar, and automatic braking when backing toward an object (2026-12-18). The park assist module (PTS, 0x762) and the blind-spot sensors (0x791 and 0x799) did not answer at those addresses, so on this vehicle those parts use other addresses. The addresses come from a Pacifica list, so the read proves only that they're wrong here, not that the parts are missing. A sweep of the ID range on both buses would find the right ones.
+
+These did not answer either, and nothing yet says they are fitted: adaptive cruise radar, forward camera, AWD transfer case control, trailer brake module, active damping, headlamp leveling, intrusion alarm module, amplifier and rear-seat screens. A setting that depends on one of those is marked "not seen on the test vehicle" below.
 
 ## 2. Module settings (changed with the tool)
 
@@ -83,10 +85,10 @@ These did not answer, so the vehicle most likely lacks them: adaptive cruise rad
 | Rear camera present and gridlines | The reverse camera and its guide lines. | Present: Yes / No. Gridlines: dynamic / static. |
 | Rain sensor present | Automatic wipers and the menu item for them. | Yes / No (needs the rain sensor at the mirror) |
 | Interior auto-dim mirror present | The self-dimming mirror and its auto-dim setting. | Yes / No; Enable / Disable |
-| Mirror tilt in reverse present | The passenger mirror dips in reverse, and the menu item for it. | Yes / No (needs memory mirrors) |
+| Mirror tilt in reverse present | The side mirrors dip in reverse, and the menu item for it. | Yes / No (needs memory mirrors; fitted on the test vehicle) |
 | Tow mirrors present | Fold-up tow mirrors. | Yes / No |
 | Trailer tow present | Trailer tail lamp and turn/stop outputs. | Yes / No |
-| Trailer brake module | The integrated trailer brake controller and its menu. | Yes / No (needs hardware the test vehicle lacks) |
+| Trailer brake module | The integrated trailer brake controller and its menu. | Yes / No (not seen on the test vehicle) |
 
 ### Low-level
 
@@ -108,12 +110,12 @@ From the 2020 Durango owner's manual (Uconnect 4), the same body generation. The
 | Clock | Time format | 12 hour / 24 hour |
 | Camera | ParkView Backup Camera Delay | On / Off |
 | Camera | Active guide lines | On / Off |
-| Safety | Forward Collision Warning | Off / Warning Only / Warning & Braking (needs hardware the test vehicle lacks) |
-| Safety | Forward Collision Warning Sensitivity | Far / Med / Near (needs hardware the test vehicle lacks) |
-| Safety | ParkSense | Off / Sound Only / Sound & Display (needs hardware the test vehicle lacks) |
+| Safety | Forward Collision Warning | Off / Warning Only / Warning & Braking (not seen on the test vehicle) |
+| Safety | Forward Collision Warning Sensitivity | Far / Med / Near (not seen on the test vehicle) |
+| Safety | ParkSense | Off / Sound Only / Sound & Display (fitted on the test vehicle) |
 | Safety | Front and Rear ParkSense Volume | Low / Medium / High |
-| Safety | Rear ParkSense Braking Assist | On / Off |
-| Safety | Blind Spot Alert | Off / Lights / Lights & Chime (needs hardware the test vehicle lacks) |
+| Safety | Rear ParkSense Braking Assist | On / Off (fitted on the test vehicle) |
+| Safety | Blind Spot Alert | Off / Lights / Lights & Chime (the test vehicle has rear radar; whether it does blind-spot alerts is not confirmed) |
 | Safety | Hill Start Assist | On / Off |
 | Safety | Paddle Shifters | On / Off |
 | Mirrors & Wipers | Tilt Side Mirrors in Reverse | On / Off |
@@ -134,7 +136,7 @@ From the 2020 Durango owner's manual (Uconnect 4), the same body generation. The
 | Auto-On Comfort | Driver heated or vented seat and heated wheel with vehicle start | Off / Remote Start / All Starts |
 | Engine Off | Engine Off Power Delay | 0 sec / 45 sec / 5 min / 10 min |
 | Engine Off | Easy Exit Seat | On / Off |
-| Trailer Brake | Trailer 1 to 4: name, type | Light Electric / Heavy Electric / Light or Heavy Electric over Hydraulic (needs hardware the test vehicle lacks) |
+| Trailer Brake | Trailer 1 to 4: name, type | Light Electric / Heavy Electric / Light or Heavy Electric over Hydraulic (not seen on the test vehicle) |
 | Audio | Speed Adjusted Volume | Off / 1 / 2 / 3 |
 | Audio | Surround Sound, Loudness | On / Off |
 | Reset | Restore Settings to Default, Clear Personal Data | OK / Cancel |
