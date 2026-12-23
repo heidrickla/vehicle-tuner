@@ -332,6 +332,8 @@ fn what_the_module_holds_decides_the_outcome() {
         (Fault::Ignored, "unchanged", "did not keep it"),
         (Fault::NoFlowControl, "unchanged", "rest of the message"),
         (Fault::FrameLost, "unchanged", "did not answer the write"),
+        (Fault::OutOfOrder, "unchanged", "did not answer the write"),
+        (Fault::NoRoom, "unchanged", "no room"),
         (Fault::Garbled, "mismatch", "Restore the original"),
     ] {
         app.fault(fault).unwrap();
@@ -356,13 +358,34 @@ fn what_the_module_holds_decides_the_outcome() {
 }
 
 #[test]
-fn a_write_a_slow_module_stores_late_is_seen() {
-    let dir = Folder::new("slow");
+fn a_write_stored_or_answered_late_is_seen() {
+    for fault in [Fault::Slow, Fault::LateAnswer] {
+        let dir = Folder::new(&format!("late-{fault:?}"));
+        let app = app(&dir);
+        connect(&app, FORD);
+        app.fault(fault).unwrap();
+        let (outcome, change) = write(&app, "bambi-mode", "off");
+        assert_eq!(outcome["ok"], true, "{fault:?} {outcome}");
+        assert_eq!(change["status"], "verified");
+        assert_eq!(setting(&app, "bambi-mode")["current"], "off");
+    }
+}
+
+#[test]
+fn a_write_that_cannot_be_read_back_stays_open_until_it_can() {
+    let dir = Folder::new("no-read-back");
     let app = app(&dir);
     connect(&app, FORD);
-    app.fault(Fault::Slow).unwrap();
+    app.fault(Fault::NoReadBack).unwrap();
     let (outcome, change) = write(&app, "bambi-mode", "off");
-    assert_eq!(outcome["ok"], true, "{outcome}");
+    assert_eq!(outcome["ok"], false);
+    assert_eq!(change["status"], "unknown");
+    let detail = change["detail"].as_str().unwrap();
+    assert!(detail.contains("read back"), "{detail}");
+    app.fault(Fault::None).unwrap();
+    disconnect(&app);
+    connect(&app, FORD);
+    let change = page(&app, FORD)["changes"][0].clone();
     assert_eq!(change["status"], "verified");
     assert_eq!(setting(&app, "bambi-mode")["current"], "off");
 }
@@ -371,9 +394,10 @@ fn a_write_a_slow_module_stores_late_is_seen() {
 fn a_lost_connection_leaves_the_change_open_until_the_next_one() {
     for (fault, status, now) in [
         (Fault::DropBefore, "unchanged", "on"),
+        (Fault::DropMidway, "unchanged", "on"),
         (Fault::DropAfter, "verified", "off"),
     ] {
-        let dir = Folder::new(status);
+        let dir = Folder::new(&format!("lost-{fault:?}"));
         let app = app(&dir);
         connect(&app, FORD);
         app.fault(fault).unwrap();

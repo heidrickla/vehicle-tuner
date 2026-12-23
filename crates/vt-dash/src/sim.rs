@@ -34,12 +34,23 @@ pub enum Fault {
     NoFlowControl,
     /// The module misses one frame of a long write, so it drops the message and says nothing.
     FrameLost,
+    /// The frames of a long write reach the module out of order, so it drops the message.
+    OutOfOrder,
+    /// The module refuses a long write at its first frame: it has no room for the message.
+    NoRoom,
     /// The module asks for more time, says nothing more, and stores the write a little later.
     Slow,
     /// The connection drops before the module takes the write.
     DropBefore,
+    /// The connection drops after the first frame of a long write.
+    DropMidway,
     /// The connection drops after the module took the write, before it could say so.
     DropAfter,
+    /// The module stores the write, and its answer comes only with the next one's, as an answer
+    /// did on the 2016 F-150 (2026-12-23).
+    LateAnswer,
+    /// The module stores the write and says so, then does not answer the read-back.
+    NoReadBack,
     /// Someone else changed the block since it was last read.
     ChangedElsewhere,
 }
@@ -248,6 +259,9 @@ impl SimVehicle {
             }
             [0x22, hi, lo] => {
                 let did = u16::from_be_bytes([*hi, *lo]);
+                if self.fault == Fault::NoReadBack && self.writes.iter().any(|w| w.0 == did) {
+                    return None;
+                }
                 match module.blocks.get(&did).or_else(|| module.ids.get(&did)) {
                     Some(v) => {
                         let mut out = vec![0x62, *hi, *lo];
@@ -347,6 +361,8 @@ pub struct SimTransport {
     filter: String,
     pair: String,
     lost: bool,
+    /// An answer the adapter gave up on, which it prints with the next one.
+    held_back: Vec<String>,
     /// How long a vehicle request takes, so the page shows its progress as it would.
     pace: Duration,
 }
@@ -364,6 +380,7 @@ impl SimTransport {
             filter: String::new(),
             pair: String::new(),
             lost: false,
+            held_back: Vec::new(),
             pace,
         }
     }
@@ -422,9 +439,9 @@ impl SimTransport {
         v: &SimVehicle,
         bus: Option<&str>,
         request: &[u8],
-    ) -> Result<Option<Vec<u8>>, &'static str> {
+    ) -> Result<Option<Vec<u8>>, String> {
         if !self.segmentation {
-            return Err("CAN ERROR");
+            return Err("CAN ERROR".into());
         }
         // The module's flow control has to get past the filter and name the pair in use.
         let there = v.modules.get(&self.header).is_some_and(|m| {
@@ -433,14 +450,25 @@ impl SimTransport {
                 && self.pair == format!("{:03X},{:03X}", self.header, m.response)
         });
         if !there || v.fault == Fault::NoFlowControl {
-            return Err("FC RX TIMEOUT");
+            return Err("FC RX TIMEOUT".into());
+        }
+        if let Some(m) = v.modules.get(&self.header)
+            && v.fault == Fault::NoRoom
+        {
+            return Err(format!("{:03X}320000", m.response));
         }
         let mut sent: Vec<_> = frames(self.header, request)
             .iter()
             .filter_map(|l| parse_frame(l))
             .collect();
-        if v.fault == Fault::FrameLost {
-            sent.remove(1);
+        match v.fault {
+            Fault::FrameLost => {
+                sent.remove(1);
+            }
+            // The second consecutive frame where the first is due.
+            Fault::OutOfOrder => sent[1].data[0] = 0x22,
+            Fault::DropMidway => sent.truncate(1),
+            _ => {}
         }
         Ok(reassemble(&sent)
             .ok()
@@ -505,10 +533,14 @@ impl Transport for SimTransport {
             let whole = match self.split(&v, on_bus.as_deref(), &request) {
                 Ok(whole) => whole,
                 Err(line) => {
-                    self.say(&[line.into()]);
+                    self.say(&[line]);
                     return Ok(());
                 }
             };
+            if v.fault == Fault::DropMidway {
+                self.lost = true;
+                return Ok(());
+            }
             // Not documented for the real adapter; shown here because the link has to cope with it.
             if let Some(m) = v.modules.get(&header) {
                 lines.push(format!("{:03X}300000", m.response));
@@ -528,7 +560,15 @@ impl Transport for SimTransport {
             self.lost = true;
             return Ok(());
         }
-        lines.extend(answer.unwrap_or_else(|| vec!["NO DATA".into()]));
+        lines.append(&mut self.held_back);
+        match answer {
+            Some(a) if write && v.fault == Fault::LateAnswer => {
+                self.held_back = a;
+                lines.push("NO DATA".into());
+            }
+            Some(a) => lines.extend(a),
+            None => lines.push("NO DATA".into()),
+        }
         self.say(&lines);
         Ok(())
     }

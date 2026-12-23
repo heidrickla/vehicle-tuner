@@ -64,7 +64,7 @@ A field stays read-only when the map marks it do not change, says it does not wo
 | holds something else | neither value | puts back the whole saved block; refused once the block has changed again |
 | not known | the connection went during the write, or the block could not be read back | settled the next time the block is read: at the next connection, or before the next write to it |
 
-No write has been tried on a real vehicle.
+No write has been tried on a real vehicle. Connecting, live values and a full read were, on the F-150 on 2026-12-23 with the engine idling: 19 modules in 70 seconds. The first full read ended early because the adapter stopped answering, and the next connection failed too; the one after that worked. The engine computer's answer to one identification request came partly with the next one, and both were refused as errors.
 
 ## The first write to a real vehicle
 
@@ -82,10 +82,10 @@ It needs the owner's yes for that one write. Planned: the F-150's Headlight off 
 |---|---|
 | the module refuses it | nothing changed. The code says why: `securityAccessDenied` (33) that it wants a key, `serviceNotSupportedInActiveSession` (7F) or `conditionsNotCorrect` (22) that it may want another session. The guard sends neither; stop there |
 | the adapter could not send the rest of the message, or the module did not answer | the read-back says which value it holds |
-| the connection drops | connect again: the block is read and the change settled |
+| the connection drops, or the adapter stops answering | connect again: the block is read and the change settled |
 
-On a 2019 F-150 the BCM asked for no key when FORScan wrote it ([map/protocol.md](map/protocol.md), one tester). Whether this truck's does, and which session it wants, is not known. The entry is landed only with the record of the write and its read-back.
+On a 2019 F-150 the BCM asked for no key when FORScan wrote it ([map/protocol.md](map/protocol.md), one tester). Whether this truck's does, and which session it wants, is not known and cannot be told without asking it: a seed request (0x27) or the write itself, and the guard refuses the first. Its BCM differs from the factory file in tire size and one-stage unlock among others, so another tool has written to it before, but not how. The entry is landed only with the record of the write and its read-back.
 
 ## The simulated vehicle
 
-Connect, then Use the simulated vehicle. It is a copy of the newest saved read behind a simulated adapter in the same program, driven through the same link, guard and write steps as a real one. Its changes stay in memory. Under Connection it can pretend to be moving, to have the ignition off, to refuse a write, to ignore or garble it, not to let a long one through, to lose a frame of it, to store it late, to drop the connection before or after it, or to have been changed by someone else. `crates/vt-dash/tests/dashboard.rs` runs each of these.
+Connect, then Use the simulated vehicle. It is a copy of the newest saved read behind a simulated adapter in the same program, driven through the same link, guard and write steps as a real one. Its changes stay in memory. Under Connection it can pretend to be moving, to have the ignition off, to refuse a write, to ignore or garble it, not to let a long one through, to have no room for it, to lose a frame of it or get them out of order, to store or answer it late, not to answer the read-back, to drop the connection before, during or after it, or to have been changed by someone else. `crates/vt-dash/tests/dashboard.rs` runs each of these.

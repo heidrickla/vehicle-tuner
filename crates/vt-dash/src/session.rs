@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 use vt_diag::profile::Profile;
 use vt_diag::{DiagError, Read, identity, nrc, obd, pids, uds};
 use vt_link::elm::SPLIT_LONG_REQUESTS;
+use vt_link::isotp::FrameError;
 use vt_link::replay::{from_hex, to_hex};
 use vt_link::{Link, LinkError, Reset, Target, Transport};
 use vt_probe::{Options, RunInfo, Snapshot, iso_timestamp, now_unix};
@@ -263,6 +264,10 @@ fn unsent(e: &DiagError) -> &'static str {
         {
             "The module did not let the adapter send the rest of the message."
         }
+        DiagError::Link(LinkError::Frame {
+            error: FrameError::FlowControl { .. },
+            ..
+        }) => "The module has no room for a message this long.",
         _ => "The module's answer to the write made no sense.",
     }
 }
