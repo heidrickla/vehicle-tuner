@@ -120,7 +120,7 @@ fn a_grant_alone_opens_nothing() {
     let mut link = ready();
     let mut grant = WriteGrant::new("ford-f150-2016", "1FTEW1CP4GKF12345").unwrap();
     for digit in 0..18 {
-        grant.open_digit(0x7E0, 0xDE00, digit);
+        grant.open_digit(0x7E0, 0xDE00, digit, 0xF);
     }
     link.grant_writes(Some(grant));
     // The adapter answers NO DATA, so neither the VIN nor the block is known.

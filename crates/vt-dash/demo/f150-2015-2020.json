@@ -1918,6 +1918,67 @@
      "fields": [
       {
        "kind": "defined",
+       "mask": "xx*x xxxx xx",
+       "nibbles": [
+        2
+       ],
+       "name": "RSAS Present Cfg (RS)/ ASAS Present Cfg (AS) / No SAS Present Cfg (NS)",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "RS disable, AS disable, NS disable",
+         "row": null
+        },
+        {
+         "value": "2",
+         "meaning": "RS disable, AS disable, NS enable",
+         "row": null
+        },
+        {
+         "value": "4",
+         "meaning": "RS disable, AS enable, NS disable",
+         "row": null
+        },
+        {
+         "value": "6",
+         "meaning": "RS disable, AS enable, NS enable",
+         "row": null
+        },
+        {
+         "value": "8",
+         "meaning": "RS enable, AS disable, NS disable",
+         "row": null
+        },
+        {
+         "value": "A",
+         "meaning": "RS enable, AS disable, NS enable",
+         "row": null
+        },
+        {
+         "value": "C",
+         "meaning": "RS enable, AS enable, NS disable",
+         "row": null
+        },
+        {
+         "value": "E",
+         "meaning": "RS enable, AS enable, NS enable",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "Demo",
+        "row": 11
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
        "mask": "",
        "nibbles": [
         5

@@ -97,11 +97,11 @@ As-built writes have a door of their own, `approve_write`, reached only through 
 | a `WriteGrant` opens part of that module | `NotOpen` |
 | the vehicle last answered OBD 09 02 on this link with the grant's VIN | `OtherVehicle` |
 | the block was read on this link, from this module, since the last write | `NotRead` |
-| it differs from what was read in open digits only, and in nothing of its length | `OutsideGrant` |
+| it differs from what was read in open bits only, and in nothing of its length | `OutsideGrant` |
 | it is at most 511 bytes, whose hex and carriage return fit the adapter's 1024-character command buffer | `TooLong` |
 | it fits one frame (7 bytes), or STCSEGT1 was delivered since the last reset | `NoSegmentation` |
 
-A `WriteGrant` names the vehicle's VIN and the digits of its blocks that may change. It exists only for a vehicle of `WRITABLE_VEHICLES`, which is the 2016 F-150, and never opens a locked module. The dashboard makes one for each change from the map's open settings, holding the digits of that one setting, and gives it to the link with `Link::grant_writes` for that write alone; a reset drops it, along with the VIN and the block. The guard takes the VIN and the block from the answers themselves and works out what would change, so it does not rely on what the dashboard believes. The simulated vehicle goes through the same checks.
+A `WriteGrant` names the vehicle's VIN and the bits of each digit of its blocks that may change. It exists only for a vehicle of `WRITABLE_VEHICLES`, which is the 2016 F-150, and never opens a locked module. The dashboard makes one for each change from the map's open settings, holding the bits of that one setting, and gives it to the link with `Link::grant_writes` for that write alone; a reset drops it, along with the VIN and the block. The guard takes the VIN and the block from the answers themselves and works out what would change, so it does not rely on what the dashboard believes. The simulated vehicle goes through the same checks.
 
 The same door admits one session request, `10 03` (extended diagnostic session), to a module the grant opens, on the vehicle with its VIN. The module leaves the session by itself about 5 seconds after the last request, so nothing is sent to end it. Every other session, and 0x27, stays refused.
 

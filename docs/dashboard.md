@@ -39,7 +39,7 @@ Each value says whether it is live, simulated or saved, and when it was read. A 
 | F-150 | the as-built map, through `asbuilt::decode` (`crates/vt-dash/src/f150.rs`) | read from the module blocks |
 | Durango | the tables of [map/durango/settings.md](map/durango/settings.md), built into the program (`durango.rs`) | not known: no byte of them has been located |
 
-For the F-150, a field with an on and an off becomes a toggle, one with a list of values a selection, and one whose name gives a unit a number. A digit that packs several settings is split into one control each; a choice moves to the listed value that differs in that setting alone. `catalog.json` gives the well-known ones a plain name and a place at the top. It holds where to look and the map's own word for on and off, never a value.
+For the F-150, a field with an on and an off becomes a toggle, one with a list of values a selection, and one whose name gives a unit a number. A digit that packs several settings is split into one control each; a choice moves to the listed value that differs in that setting alone, and of two that mean the same to the one that changes the fewest bits. The guard is given only those bits of the digit, so a locked setting beside an open one stays as it is. `catalog.json` gives the well-known ones a plain name and a place at the top. It holds where to look and the map's own word for on and off, never a value.
 
 Choices that would overwrite another setting in the same digits are not offered. `tests/choices.rs` applies every choice, decodes the block again and holds that the setting says what was chosen and nothing else moved; `cargo nextest run -p vt-dash --run-ignored all` does it for the real map.
 
@@ -49,13 +49,16 @@ An F-150 setting can be changed unless the table below locks it, on the truck an
 |---|---|
 | all settings of 730 (steering), 737 and 751 (airbags), 760 (brakes and stability) | a mistake there could hurt someone; the guard holds the same list |
 | the steering column lock (ESCL, SCL) | it can lock the steering |
+| which steering angle sensor is fitted (724) | it is a steering setting, though another module holds it |
+| Brake Control Allow and Steer Control Allow in the parking aid (736) | they decide whether another computer may steer or brake |
+| the immobilizer transceiver type (726) | a wrong value could keep the truck from starting |
 | marked do not change, does not work on an F-150, not decoded correctly, or described in two ways that disagree | the map says so |
 | the transit lock | reported to be written only once |
 | a value over two lines, or in digits that hold other settings | a write would change something else |
 | no meaning, or no other value, in the map | there is nothing to choose |
 | everything on the Durango | no byte of it has been located |
 
-On the owner's truck that leaves 960 of 1232 open. The steering column module (724) is not on the list: it holds the stalks and the wheel buttons.
+On the owner's truck that leaves 954 of 1232 open. The rest of the steering column module (724) is open: it holds the stalks and the wheel buttons.
 
 ## Making a change
 

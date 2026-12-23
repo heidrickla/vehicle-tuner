@@ -904,7 +904,7 @@ mod tests {
         .unwrap();
         let mut grant = WriteGrant::new("ford-f150-2016", "1FTEW1CP4GKF12345").unwrap();
         for digit in 0..20 {
-            grant.open_digit(0x726, 0xDE0D, digit);
+            grant.open_digit(0x726, 0xDE0D, digit, 0xF);
         }
         l.grant_writes(Some(grant));
         for read in [&[0x09, 0x02][..], &[0x22, 0xDE, 0x0D]] {

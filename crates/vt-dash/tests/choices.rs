@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use vt_dash::f150;
+use vt_dash::plan::Plan;
 use vt_dash::settings::{Connection, Setting, grant, permit, put_digits};
 use vt_dash::vehicle::{Merged, Vehicle, load};
 
@@ -167,14 +168,42 @@ fn every_choice_of_the_real_map_reads_back_as_chosen() {
 #[test]
 #[ignore = "needs the as-built map and reads in data/source (README, As-built data)"]
 fn the_real_map_opens_what_it_may_and_nothing_locked() {
-    let (_, _, all) = ford(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/source"));
+    let (v, m, all) = ford(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/source"));
     let find = |id: &str| all.iter().find(|s| s.id == id).unwrap();
     for id in ["tire-size", "auto-stop-start", "bambi-mode"] {
         assert!(find(id).open, "{id}");
     }
-    for id in ["726-14-01.7", "726-14-01.9", "726-22-02.5"] {
-        assert!(!find(id).open, "{id}, the steering column lock");
+    for id in [
+        "726-14-01.7",
+        "726-14-01.9",
+        "726-22-02.5",
+        "724-01-01.2.rs",
+        "724-01-01.2.as",
+        "724-01-01.2.ns",
+        "736-04-01.6.bca",
+        "736-04-01.7.sca",
+        "726-41-01.9",
+    ] {
+        let s = find(id);
+        assert!(!s.open, "{id}");
+        for c in &s.choices {
+            let at = "2026-04-01T00:00:00Z".to_string();
+            let plan = Plan::change_to("p".into(), at, &v.id, s, &c.key, &m);
+            assert_eq!(plan.unwrap_err(), *s.reason.as_ref().unwrap());
+        }
     }
+    // The brake and steer bits share digits with open settings, whose grants must not reach them.
+    let block = (0x736, 0xDE03);
+    let old = m.block(block.0, block.1).unwrap();
+    let whole = grant(&all, &v.id, m.vin.as_deref(), block, None).unwrap();
+    for (byte, bit) in [(3, 0x20), (3, 0x08)] {
+        let mut new = old.clone();
+        new[byte] ^= bit;
+        assert!(!whole.covers(block.0, block.1, old, &new), "{bit:02X}");
+    }
+    let mut gear = old.clone();
+    gear[3] ^= 0x40;
+    assert!(whole.covers(block.0, block.1, old, &gear));
     assert!(
         all.iter()
             .filter(|s| ["730", "737", "751", "760"].contains(&s.module_id.as_str()))
@@ -195,6 +224,7 @@ fn the_real_map_opens_what_it_may_and_nothing_locked() {
         "disagree",
         "only once",
         "steering column lock",
+        "keep the truck from starting",
     ];
     let shut: Vec<_> = all
         .iter()

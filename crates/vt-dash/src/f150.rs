@@ -167,13 +167,28 @@ fn overwrites_another(a: &Spot, all: &[Spot]) -> bool {
 }
 
 /// The VIN is stored in some modules; it is neither a setting nor something to show.
-/// ESCL is Ford's electronic steering column lock.
-fn steering_lock(name: &str) -> bool {
+/// Why a setting outside the locked modules is locked as they are, by the map's name for it: it can
+/// lock the steering, let another computer steer or brake, or keep the truck from starting.
+fn safety_lock(name: &str) -> Option<&'static str> {
     let name = name.to_ascii_lowercase();
-    name.contains("steering column lock")
-        || name
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|w| w == "escl")
+    let word = |w: &str| {
+        name.split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|x| x == w)
+    };
+    // ESCL is Ford's electronic steering column lock; SAS is a steering angle sensor.
+    if name.contains("steering column lock") || word("escl") {
+        Some("This belongs to the steering column lock, so the tool does not change it.")
+    } else if name.contains("brake control allow") || name.contains("steer control allow") {
+        Some(
+            "This decides whether another computer may steer or brake, so the tool does not change it.",
+        )
+    } else if (word("rsas") || word("asas") || word("sas")) && !word("cal") {
+        Some("This says which steering angle sensor is fitted, so the tool does not change it.")
+    } else if name.contains("immobilizer transceiver") {
+        Some("A wrong value could keep the truck from starting, so the tool does not change it.")
+    } else {
+        None
+    }
 }
 
 fn holds_vin(f: &Field) -> bool {
@@ -203,9 +218,8 @@ fn fixed_reason(f: &Field, digits: &str, chosen: &[String]) -> Option<String> {
             {
                 "Forum reports say this can be written only once."
             }
-            None if f.name.as_deref().is_some_and(steering_lock) => {
-                "This belongs to the steering column lock, so the tool does not change it."
-            }
+            // A digit that packs several settings is judged setting by setting.
+            None if split(f, &listed(f)).is_none() => safety_lock(f.name.as_deref()?)?,
             None => return None,
         }
         .to_string(),
@@ -409,6 +423,9 @@ fn generated(spot: &Spot, m: &Merged, factory: &Factory) -> Vec<Setting> {
             .iter()
             .map(|p| {
                 let mut s = base(spot, m, &p.title);
+                if s.reason.is_none() {
+                    s.reason = safety_lock(&p.title).map(Into::into);
+                }
                 let key = p.abbreviation.as_deref().unwrap_or(&p.title);
                 s.id = spot_id(&spot.address, &f.nibbles, Some(&key.replace(' ', "-")));
                 offer(
@@ -504,19 +521,30 @@ fn part_choices(spot: &Spot, parts: &[Part], p: &Part) -> Vec<Choice> {
     let Some(now) = p.states.iter().position(|(d, _)| *d == spot.digits) else {
         return Vec::new();
     };
+    // Two listed values can mean the same and differ in a bit the map does not describe, so of
+    // those the one that moves the fewest bits stands.
+    let moved = |digits: &str| {
+        let value = |d: &str| u32::from_str_radix(d, 16).unwrap_or_default();
+        (value(digits) ^ value(&spot.digits)).count_ones()
+    };
     let mut out: Vec<Choice> = Vec::new();
     for (row, (digits, state)) in p.states.iter().enumerate() {
         let others_stay = parts
             .iter()
             .filter(|q| !std::ptr::eq(*q, p))
             .all(|q| q.states[row].1 == q.states[now].1);
-        let label = tidy(state);
-        if others_stay && !is_filler(state) && !out.iter().any(|c| c.label == label) {
-            out.push(Choice {
-                key: digits.clone(),
-                label,
-                sets: vec![set(spot, digits)],
-            });
+        if !others_stay || is_filler(state) {
+            continue;
+        }
+        let choice = Choice {
+            key: digits.clone(),
+            label: tidy(state),
+            sets: vec![set(spot, digits)],
+        };
+        match out.iter_mut().find(|c| c.label == choice.label) {
+            Some(c) if moved(digits) < moved(&c.key) => *c = choice,
+            Some(_) => {}
+            None => out.push(choice),
         }
     }
     out
@@ -1222,16 +1250,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_steering_column_lock_is_known_by_its_names() {
+    fn what_can_steer_brake_or_strand_is_known_by_its_names() {
         for name in [
             "ESCL Enable Cfg",
             "ESCL Factory Lock Cfg",
             "Slave Exists SCL (Steering Column Lock) Cfg",
         ] {
-            assert!(steering_lock(name), "{name}");
+            assert!(safety_lock(name).unwrap().contains("column lock"), "{name}");
         }
-        assert!(!steering_lock("Collapsible Steering Column Present"));
-        assert!(!steering_lock("Descloud"));
+        for (name, why) in [
+            ("RSAS Present Cfg", "angle sensor"),
+            ("ASAS Present Cfg", "angle sensor"),
+            ("No SAS Present Cfg", "angle sensor"),
+            ("Brake Control Allow", "steer or brake"),
+            ("Steer Control Allow", "steer or brake"),
+            ("Immobilizer Transceiver Type Cfg", "starting"),
+        ] {
+            assert!(safety_lock(name).unwrap().contains(why), "{name}");
+        }
+        for name in [
+            "Collapsible Steering Column Present",
+            "Descloud",
+            "Speed Control Allow",
+            "ASAS Cal MinDiff (deg)",
+        ] {
+            assert_eq!(safety_lock(name), None, "{name}");
+        }
     }
 
     #[test]

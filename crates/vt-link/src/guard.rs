@@ -108,16 +108,22 @@ impl WriteGrant {
         })
     }
 
-    /// Opens one hex digit of a block, counted from 0. A locked module stays shut.
-    pub fn open_digit(&mut self, request: u16, did: u16, digit: usize) {
+    /// Opens the given bits, 1 to 0xF, of one hex digit of a block, counted from 0. A locked module
+    /// stays shut.
+    pub fn open_digit(&mut self, request: u16, did: u16, digit: usize, bits: u8) {
         if locked_module(request).is_some() {
             return;
         }
-        let bits = self.open.entry((request, did)).or_default();
-        if bits.len() <= digit / 2 {
-            bits.resize(digit / 2 + 1, 0);
+        let open = self.open.entry((request, did)).or_default();
+        if open.len() <= digit / 2 {
+            open.resize(digit / 2 + 1, 0);
         }
-        bits[digit / 2] |= if digit.is_multiple_of(2) { 0xF0 } else { 0x0F };
+        let bits = bits & 0x0F;
+        open[digit / 2] |= if digit.is_multiple_of(2) {
+            bits << 4
+        } else {
+            bits
+        };
     }
 
     /// Whether going from `old` to `new` changes open digits only.
@@ -790,9 +796,9 @@ mod tests {
     fn grant() -> WriteGrant {
         let mut grant = WriteGrant::new(FORD, VIN).unwrap();
         for digit in 0..10 {
-            grant.open_digit(0x726, 0xDE0B, digit);
+            grant.open_digit(0x726, 0xDE0B, digit, 0xF);
         }
-        grant.open_digit(0x726, 0xDE0D, 1);
+        grant.open_digit(0x726, 0xDE0D, 1, 0xF);
         grant
     }
 
@@ -899,6 +905,11 @@ mod tests {
                 "{new:02X?}"
             );
         }
+        // Digit 1 of DE0D is open whole; in digit 2 only its lowest bit is.
+        let mut grant = grant();
+        grant.open_digit(0x726, 0xDE0D, 2, 0x1);
+        assert!(grant.covers(0x726, 0xDE0D, &held, &[0x12, 0x24, 0x56, 0x78]));
+        assert!(!grant.covers(0x726, 0xDE0D, &held, &[0x12, 0x14, 0x56, 0x78]));
         // A block with nothing open, though it was read.
         read(&mut g, 0xDE0E, &held);
         assert!(matches!(
@@ -926,7 +937,7 @@ mod tests {
         for module in listed {
             let mut grant = grant();
             for digit in 0..8 {
-                grant.open_digit(module, 0xDE0B, digit);
+                grant.open_digit(module, 0xDE0B, digit, 0xF);
             }
             assert!(!grant.covers(module, 0xDE0B, &[0], &[1]));
             let mut g = granted();
@@ -976,7 +987,7 @@ mod tests {
     fn a_write_over_one_frame_needs_segmentation() {
         let mut grant = WriteGrant::new(FORD, VIN).unwrap();
         for digit in 0..2 * MAX_WRITE_BYTES {
-            grant.open_digit(0x726, 0xDE0D, digit);
+            grant.open_digit(0x726, 0xDE0D, digit, 0xF);
         }
         let start = |g: &mut ReadOnlyGuard, bytes: usize| {
             for c in ["ATZ", "ATCAF1", "ATSH726"] {

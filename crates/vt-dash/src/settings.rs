@@ -5,7 +5,7 @@
 use crate::store::{Change, Status};
 use crate::vehicle::{Merged, line_place};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use vt_link::WriteGrant;
 use vt_link::guard::{WRITABLE_VEHICLES, locked_module};
 
@@ -150,7 +150,7 @@ pub fn mark_untried(settings: &mut [Setting], changes: &[Change]) {
     }
 }
 
-/// What the guard may let through for one write to a block: the digits of the setting named, or
+/// What the guard may let through for one write to a block: the bits of the setting named, or
 /// of every open setting in the block when it is to be put back whole.
 pub fn grant(
     settings: &[Setting],
@@ -164,12 +164,10 @@ pub fn grant(
         .iter()
         .filter(|s| s.open && only.is_none_or(|id| s.id == id))
     {
-        for (address, nibbles) in s.digits() {
+        for ((address, n), bits) in s.bits() {
             match line_place(address) {
                 Some((r, d, offset)) if (r, d) == (request, did) => {
-                    for n in nibbles {
-                        grant.open_digit(request, did, offset * 2 + usize::from(*n));
-                    }
+                    grant.open_digit(request, did, offset * 2 + usize::from(n), bits);
                 }
                 _ => {}
             }
@@ -191,6 +189,29 @@ impl Setting {
                 .map(|(a, nibbles)| (a.as_str(), &nibbles[..]))
         });
         choices.chain(slots)
+    }
+
+    /// The bits of each digit that differ between the choices, so a setting that shares a digit
+    /// opens its own part of it alone. All of a digit's, where the value now is not a choice.
+    fn bits(&self) -> BTreeMap<(&str, u8), u8> {
+        let mut seen: BTreeMap<(&str, u8), Vec<u8>> = BTreeMap::new();
+        for d in self.choices.iter().flat_map(|c| &c.sets) {
+            for (n, digit) in d.nibbles.iter().zip(d.digits.chars()) {
+                let digit = digit.to_digit(16).unwrap_or_default() as u8;
+                seen.entry((&d.address, *n)).or_default().push(digit);
+            }
+        }
+        let known = self.number.is_none() && self.current.is_some();
+        self.digits()
+            .flat_map(|(a, nibbles)| nibbles.iter().map(move |n| (a, *n)))
+            .map(|at| {
+                let bits = match seen.get(&at) {
+                    Some(v) if known => v.iter().fold(0, |b, d| b | (d ^ v[0])),
+                    _ => 0xF,
+                };
+                (at, bits)
+            })
+            .collect()
     }
 
     /// The one block every choice writes to, as its module's request ID and its DID.

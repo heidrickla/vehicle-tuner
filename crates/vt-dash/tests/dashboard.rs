@@ -554,6 +554,17 @@ fn a_locked_setting_cannot_be_written() {
     let dir = Folder::new("locked");
     let app = app(&dir);
     connect(&app, FORD);
+    for id in ["724-01-01.2.rs", "724-01-01.2.as", "724-01-01.2.ns"] {
+        let s = setting(&app, id);
+        assert_eq!(s["open"], false);
+        assert!(
+            s["reason"]
+                .as_str()
+                .unwrap()
+                .contains("steering angle sensor")
+        );
+        assert!(s["choices"].as_array().unwrap().len() > 1, "{id}");
+    }
     let all = page(&app, FORD)["settings"].clone();
     let locked = all
         .as_array()
@@ -850,7 +861,7 @@ fn the_adapter_is_sent_only_the_open_digits() {
     brakes.new_data[0] ^= 0x01;
     let mut other_truck = WriteGrant::new(FORD, "1FTEW1CP4GKF12346").unwrap();
     for digit in 0..20 {
-        other_truck.open_digit(0x726, 0xDE15, digit);
+        other_truck.open_digit(0x726, 0xDE15, digit, 0xF);
     }
     for (name, plan, grant, why) in [
         ("own", own.clone(), open.clone(), None),
