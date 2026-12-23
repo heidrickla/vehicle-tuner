@@ -217,8 +217,6 @@ function dashboard() {
 }
 
 // Settings
-const brief = (reason) => (reason?.startsWith("Nothing has been written to a real vehicle") ? "Locked: no write has been proven on a real vehicle yet." : reason);
-
 function control(s) {
   const ask = (key, undo) => plan({ vehicle: S.vehicle, setting: s.id, choice: String(key) }, "plan", undo);
   const known = s.choices.some((c) => c.key === s.current);
@@ -248,7 +246,8 @@ function settingRow(s) {
     h("p", { className: "foot" },
       s.changed && h("span", { className: "changed" }, `Factory: ${s.factory_text}`),
       s.note && h("span", {}, s.note),
-      s.reason && h("span", {}, icon("lock"), " ", brief(s.reason)),
+      s.reason && !s.open && h("span", {}, icon("lock"), " ", s.reason),
+      s.untried && h("span", {}, "Not changed on a real truck from here yet"),
       h("span", {}, [s.module, s.module_id && s.place, s.read_at && (isLive() ? null : `read ${when(s.read_at)}`)].filter(Boolean).join(" · "))));
 }
 
@@ -256,7 +255,7 @@ function settings() {
   const p = S.page, root = h("div");
   if (p.settings_note) root.append(h("div", { className: "note" }, icon("lock"), h("p", {}, p.settings_note)));
   else if (!p.settings.some((s) => s.writable)) root.append(h("div", { className: "note" }, icon("lock"), h("div", {},
-    h("p", {}, p.settings.find((s) => brief(s.reason) !== s.reason)?.reason || "Nothing here can be changed on this connection."),
+    h("p", {}, p.settings.some((s) => s.open) ? "Connect to the vehicle to change a setting." : "Nothing here can be changed."),
     !isLive() && h("p", { className: "asides" }, h("button", { type: "button", onclick: () => connect(true) }, "Try on the simulated vehicle")))));
   if (!p.settings.length) return root;
   const counts = { featured: p.settings.filter((s) => s.featured != null), changed: p.settings.filter((s) => s.changed), all: p.settings };
@@ -389,7 +388,7 @@ async function confirmed(q) {
       h("button", { type: "button", className: "primary", onclick: closeDialog }, "Done")));
 }
 
-const FAULTS = { none: "Nothing wrong", moving: "The vehicle is moving", "ignition-off": "The ignition is off", "no-session": "The module does not open the session a write needs", refuse: "The module refuses the write", ignored: "The write is accepted but not kept", garbled: "Something else is stored", "no-flow-control": "The module does not let a long message through", "frame-lost": "Part of the message is lost on the way", "out-of-order": "The message arrives out of order", "no-room": "The module has no room for the message", slow: "The module is slow to store it", "drop-before": "The connection drops before the write", "drop-midway": "The connection drops in the middle of the write", "drop-after": "The connection drops after the write", "late-answer": "The answer to the write comes late", "no-read-back": "The module does not answer the read-back", "changed-elsewhere": "The value changed in the meantime" };
+const FAULTS = { none: "Nothing wrong", moving: "The vehicle is moving", "ignition-off": "The ignition is off", "no-session": "The module does not open the session a write needs", refuse: "The module refuses the write", ignored: "The write is accepted but not kept", garbled: "Something else is stored", "garbled-beside": "Another part of the block changes too", "no-flow-control": "The module does not let a long message through", "frame-lost": "Part of the message is lost on the way", "out-of-order": "The message arrives out of order", "no-room": "The module has no room for the message", slow: "The module is slow to store it", "drop-before": "The connection drops before the write", "drop-midway": "The connection drops in the middle of the write", "drop-after": "The connection drops after the write", "late-answer": "The answer to the write comes late", "no-read-back": "The module does not answer the read-back", "changed-elsewhere": "The value changed in the meantime" };
 
 function connectDialog() {
   const c = S.live.connection;
@@ -406,7 +405,7 @@ function connectDialog() {
       h("label", {}, "Adapter", input), h("p", { className: "muted small asides" }, "Plug it in and turn the ignition on. Connecting only reads."),
       h("div", { className: "buttons asides" }, h("button", { type: "button", onclick: closeDialog }, "Cancel"), h("button", { type: "submit", className: "primary" }, "Connect"))),
     h("hr"), h("p", {}, h("button", { type: "button", onclick: () => connect(true) }, "Use the simulated vehicle")),
-    h("p", { className: "muted small" }, "A copy of the last saved read, kept in this program. Every setting that could be written can be tried there."));
+    h("p", { className: "muted small" }, "A copy of the last saved read, kept in this program. The same settings can be changed there, and the real vehicle is not touched."));
 }
 async function connect(simulated, address) {
   try {

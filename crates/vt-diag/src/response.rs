@@ -98,7 +98,7 @@ pub fn request<T: Transport>(link: &mut Link<T>, payload: &[u8]) -> Result<Outco
 }
 
 /// Sends an as-built write to the link's current target, as `request` sends a read. The guard
-/// refuses it unless it is proven or the vehicle is simulated.
+/// refuses it unless the link holds a grant for it.
 pub fn request_write<T: Transport>(
     link: &mut Link<T>,
     payload: &[u8],

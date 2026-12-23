@@ -4,9 +4,11 @@
 //! [`ReadOnlyGuard::approve`] makes one, so no caller can reach the adapter around these rules.
 //! Everything not on the allowlists below is refused, and the refusal says why.
 //!
-//! Writes have one way through, [`ReadOnlyGuard::approve_write`], and it opens only for a write in
-//! [`PROVEN_WRITES`] or on a simulated vehicle. The extended session goes the same way.
+//! Writes have one way through, [`ReadOnlyGuard::approve_write`], and it opens only with a
+//! [`WriteGrant`]: the vehicle and the digits of its blocks that may change. The guard holds each
+//! write against the VIN and the block it saw read itself, so nothing else can move.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 /// Adapter commands taken as they are, after spaces are removed and letters uppercased.
@@ -69,55 +71,78 @@ pub const MAX_REQUEST_BYTES: usize = 7;
 /// Largest write sent: its hex and carriage return fit the adapter's 1024-character command buffer.
 pub const MAX_WRITE_BYTES: usize = 511;
 
-/// A write that worked, and read back, on a real vehicle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ProvenWrite {
-    /// The profile id of the vehicle it was proven on.
-    pub vehicle: &'static str,
-    /// The module's request ID.
-    pub request: u16,
-    pub did: u16,
-    /// The bytes of the block that were changed and read back, counted from 0. The guard admits the
-    /// block; whoever plans a write keeps to these.
-    pub bytes: &'static [usize],
-    /// The module refuses the write in its default session and takes it in the extended one.
-    pub extended_session: bool,
-    /// Where the proof is written down.
-    pub evidence: &'static str,
-}
+/// The vehicles that may be written to, by profile id.
+pub const WRITABLE_VEHICLES: &[&str] = &["ford-f150-2016"];
 
-/// The writes the guard lets through to a real vehicle. An entry is added only with the record of
-/// a write and read-back on that vehicle.
-pub const PROVEN_WRITES: &[ProvenWrite] = &[ProvenWrite {
-    vehicle: "ford-f150-2016",
-    request: 0x726,
-    did: 0xDE0D,
-    bytes: &[5, 6, 7, 8, 9],
-    extended_session: true,
-    evidence: "docs/dashboard.md, The first write to a real vehicle",
-}];
+/// The modules never written to, by request ID, and what they run (docs/decisions.md, 6).
+pub const LOCKED_MODULES: &[(u16, &str)] = &[
+    (0x730, "steering"),
+    (0x737, "airbags"),
+    (0x751, "airbags"),
+    (0x760, "brakes"),
+];
 
-/// The proven write of a block, if there is one.
-pub fn proven_write(vehicle: &str, request: u16, did: u16) -> Option<&'static ProvenWrite> {
-    PROVEN_WRITES
+/// What runs on a module that is never written to.
+pub fn locked_module(request: u16) -> Option<&'static str> {
+    LOCKED_MODULES
         .iter()
-        .find(|w| (w.vehicle, w.request, w.did) == (vehicle, request, did))
+        .find(|(r, _)| *r == request)
+        .map(|(_, what)| *what)
 }
 
-impl ProvenWrite {
-    /// Whether going from `old` to `new` changes the proven bytes only.
-    pub fn covers(&self, old: &[u8], new: &[u8]) -> bool {
-        old.len() == new.len()
-            && (0..old.len()).all(|i| old[i] == new[i] || self.bytes.contains(&i))
+/// What may be written: one vehicle, and the digits of its as-built blocks that may change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriteGrant {
+    vin: String,
+    /// By module and DID, the bits of each byte that may change.
+    open: BTreeMap<(u16, u16), Vec<u8>>,
+}
+
+impl WriteGrant {
+    /// Opens nothing yet. None for a vehicle that is not written to, or with no whole VIN.
+    pub fn new(vehicle: &str, vin: &str) -> Option<WriteGrant> {
+        let whole = vin.len() == VIN_LENGTH && vin.bytes().all(|b| b.is_ascii_alphanumeric());
+        (WRITABLE_VEHICLES.contains(&vehicle) && whole).then(|| WriteGrant {
+            vin: vin.to_ascii_uppercase(),
+            open: BTreeMap::new(),
+        })
+    }
+
+    /// Opens one hex digit of a block, counted from 0. A locked module stays shut.
+    pub fn open_digit(&mut self, request: u16, did: u16, digit: usize) {
+        if locked_module(request).is_some() {
+            return;
+        }
+        let bits = self.open.entry((request, did)).or_default();
+        if bits.len() <= digit / 2 {
+            bits.resize(digit / 2 + 1, 0);
+        }
+        bits[digit / 2] |= if digit.is_multiple_of(2) { 0xF0 } else { 0x0F };
+    }
+
+    /// Whether going from `old` to `new` changes open digits only.
+    pub fn covers(&self, request: u16, did: u16, old: &[u8], new: &[u8]) -> bool {
+        if old.len() != new.len() || locked_module(request).is_some() {
+            return false;
+        }
+        self.open.get(&(request, did)).is_some_and(|bits| {
+            old.iter()
+                .zip(new)
+                .enumerate()
+                .all(|(i, (a, b))| (a ^ b) & !bits.get(i).copied().unwrap_or(0) == 0)
+        })
+    }
+
+    fn opens_module(&self, request: u16) -> bool {
+        self.open.keys().any(|(r, _)| *r == request)
     }
 }
 
-/// Whether a module of a vehicle is known to take writes only in its extended session.
-pub fn needs_extended_session(vehicle: &str, request: u16) -> bool {
-    PROVEN_WRITES
-        .iter()
-        .any(|w| (w.vehicle, w.request) == (vehicle, request) && w.extended_session)
-}
+const VIN_LENGTH: usize = 17;
+
+/// OBD 09 02, the vehicle's VIN.
+const READ_VIN: [u8; 2] = [0x09, 0x02];
+const READ_DATA_BY_IDENTIFIER: u8 = 0x22;
 
 /// The as-built blocks, the only identifiers a write may name.
 pub const WRITABLE_DIDS: std::ops::RangeInclusive<u16> = 0xDE00..=0xDEFF;
@@ -207,8 +232,22 @@ pub enum Refusal {
     NotSilent,
     /// A line while the adapter is monitoring, or an interrupt while it is not.
     Monitoring,
-    /// A write not in [`PROVEN_WRITES`], on a transport that is not a simulated vehicle.
-    Unproven {
+    /// A write to a module of [`LOCKED_MODULES`].
+    LockedModule(u16),
+    /// A write to a block no [`WriteGrant`] opens.
+    NotOpen {
+        request: u16,
+        did: u16,
+    },
+    /// A write that would change a digit the grant does not open.
+    OutsideGrant {
+        request: u16,
+        did: u16,
+    },
+    /// The vehicle has not given the grant's VIN since the last reset.
+    OtherVehicle,
+    /// The block has not been read since the last write, so what would change is not known.
+    NotRead {
         request: u16,
         did: u16,
     },
@@ -233,9 +272,25 @@ impl fmt::Display for Refusal {
             Refusal::NoAutoFormatting => write!(f, "request before ATCAF1"),
             Refusal::NotSilent => write!(f, "STMA before STCMM0"),
             Refusal::Monitoring => write!(f, "out of step with monitoring"),
-            Refusal::Unproven { request, did } => write!(
+            Refusal::LockedModule(request) => write!(
                 f,
-                "writing {did:04X} to module {request:03X} has not been proven on a real vehicle"
+                "module {request:03X} runs the {}, which are never written to",
+                locked_module(*request).unwrap_or("vehicle's safety")
+            ),
+            Refusal::NotOpen { request, did } => {
+                write!(
+                    f,
+                    "block {did:04X} of module {request:03X} is not open to change"
+                )
+            }
+            Refusal::OutsideGrant { request, did } => write!(
+                f,
+                "it would change a locked part of block {did:04X} of module {request:03X}"
+            ),
+            Refusal::OtherVehicle => write!(f, "the vehicle has not named itself as the right one"),
+            Refusal::NotRead { request, did } => write!(
+                f,
+                "block {did:04X} of module {request:03X} was not read just before"
             ),
             Refusal::NoHeader => write!(f, "write before ATSH named a module"),
         }
@@ -249,10 +304,13 @@ impl std::error::Error for Refusal {}
 /// it is approved, and widens only when the line that widens it is delivered with no approval
 /// since. So a write that fails leaves the narrower state: after a failed STMA or interrupt the
 /// adapter is taken as maybe monitoring.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct ReadOnlyGuard {
-    /// [`PROVEN_WRITES`]; a test puts its own list here.
-    proven: &'static [ProvenWrite],
+    /// What may be written, until the next reset.
+    grant: Option<WriteGrant>,
+    /// The VIN the vehicle last gave, and the as-built block last read, by module and DID.
+    vin: Option<String>,
+    block: Option<(u16, u16, Vec<u8>)>,
     auto_formatting: bool,
     silent: bool,
     /// The adapter splits a request longer than one frame.
@@ -264,26 +322,43 @@ pub struct ReadOnlyGuard {
     approvals: u64,
 }
 
-impl Default for ReadOnlyGuard {
-    fn default() -> Self {
-        Self::proving(PROVEN_WRITES)
-    }
-}
-
 impl ReadOnlyGuard {
     pub fn new() -> Self {
         Self::default()
     }
 
-    pub(crate) fn proving(proven: &'static [ProvenWrite]) -> Self {
-        ReadOnlyGuard {
-            proven,
-            auto_formatting: false,
-            silent: false,
-            segmentation: false,
-            monitoring: false,
-            header: None,
-            approvals: 0,
+    /// Lets writes within the grant through until the next reset, or shuts them all out again.
+    pub fn grant(&mut self, grant: Option<WriteGrant>) {
+        self.grant = grant;
+    }
+
+    /// A request is about to go out: what it asks for is not known until it is answered.
+    pub(crate) fn asking(&mut self, payload: &[u8]) {
+        if payload == READ_VIN {
+            self.vin = None;
+        }
+        if payload.first() == Some(&READ_DATA_BY_IDENTIFIER) {
+            self.block = None;
+        }
+    }
+
+    /// Takes the VIN or the as-built block out of the answer to a request.
+    pub(crate) fn answered(&mut self, payload: &[u8], message: &[u8]) {
+        match (payload, message) {
+            // The count byte before the VIN may be missing.
+            (p, [0x49, 0x02, 0x01, vin @ ..] | [0x49, 0x02, vin @ ..])
+                if p == READ_VIN && vin.len() == VIN_LENGTH =>
+            {
+                self.vin = String::from_utf8(vin.to_ascii_uppercase()).ok();
+            }
+            (&[READ_DATA_BY_IDENTIFIER, hi, lo], [0x62, h, l, data @ ..])
+                if (hi, lo) == (*h, *l)
+                    && WRITABLE_DIDS.contains(&u16::from_be_bytes([hi, lo])) =>
+            {
+                let did = u16::from_be_bytes([hi, lo]);
+                self.block = self.header.map(|request| (request, did, data.to_vec()));
+            }
+            _ => {}
         }
     }
 
@@ -305,14 +380,14 @@ impl ReadOnlyGuard {
 
     /// The one way through for a write: what `check_write` lets by, once the adapter splits a
     /// write longer than one frame.
-    pub(crate) fn approve_write(
-        &mut self,
-        payload: &[u8],
-        simulated: bool,
-    ) -> Result<Approved, Refusal> {
-        self.check_write(payload, simulated)?;
+    pub(crate) fn approve_write(&mut self, payload: &[u8]) -> Result<Approved, Refusal> {
+        self.check_write(payload)?;
         if payload.len() > MAX_REQUEST_BYTES && !self.segmentation {
             return Err(Refusal::NoSegmentation);
+        }
+        if payload[0] == WRITE_DATA_BY_IDENTIFIER {
+            // Each write needs a read of its own before it.
+            self.block = None;
         }
         let text = crate::replay::to_hex(payload);
         let mut bytes = text.clone().into_bytes();
@@ -320,10 +395,10 @@ impl ReadOnlyGuard {
         Ok(self.approved(text, bytes, None))
     }
 
-    /// Whether a write may go: `2E <as-built DID> <data>` to the module the last ATSH named, when
-    /// that write is proven or `simulated` says the transport is a simulated vehicle; and the
-    /// extended session, to a module with a proven write that needs it.
-    pub(crate) fn check_write(&self, payload: &[u8], simulated: bool) -> Result<(), Refusal> {
+    /// Whether a write may go: `2E <as-built DID> <data>` to the module the last ATSH named, on the
+    /// grant's vehicle, changing only digits the grant opens in the block as it was just read; and
+    /// the extended session, to a module the grant opens a block of.
+    pub(crate) fn check_write(&self, payload: &[u8]) -> Result<(), Refusal> {
         if self.monitoring {
             return Err(Refusal::Monitoring);
         }
@@ -331,15 +406,21 @@ impl ReadOnlyGuard {
             return Err(Refusal::NoAutoFormatting);
         }
         let request = self.header.ok_or(Refusal::NoHeader)?;
+        if locked_module(request).is_some() {
+            return Err(Refusal::LockedModule(request));
+        }
+        let grant = self.grant.as_ref();
+        let right_vehicle = grant.is_some_and(|g| self.vin.as_ref() == Some(&g.vin));
         if payload == EXTENDED_SESSION {
-            let needed = |w: &ProvenWrite| w.request == request && w.extended_session;
-            return if simulated || self.proven.iter().any(needed) {
-                Ok(())
-            } else {
+            return if !grant.is_some_and(|g| g.opens_module(request)) {
                 Err(Refusal::Service {
                     sid: payload[0],
                     name: service_name(payload[0]),
                 })
+            } else if !right_vehicle {
+                Err(Refusal::OtherVehicle)
+            } else {
+                Ok(())
             };
         }
         let &[sid, hi, lo, _, ..] = payload else {
@@ -367,9 +448,18 @@ impl ReadOnlyGuard {
                 limit: MAX_WRITE_BYTES,
             });
         }
-        let proven = |w: &ProvenWrite| (w.request, w.did) == (request, did);
-        if !simulated && !self.proven.iter().any(proven) {
-            return Err(Refusal::Unproven { request, did });
+        let grant = grant
+            .filter(|g| g.opens_module(request))
+            .ok_or(Refusal::NotOpen { request, did })?;
+        if !right_vehicle {
+            return Err(Refusal::OtherVehicle);
+        }
+        let held = match &self.block {
+            Some((r, d, data)) if (*r, *d) == (request, did) => data,
+            _ => return Err(Refusal::NotRead { request, did }),
+        };
+        if !grant.covers(request, did, held, &payload[3..]) {
+            return Err(Refusal::OutsideGrant { request, did });
         }
         Ok(())
     }
@@ -438,6 +528,9 @@ impl ReadOnlyGuard {
                 self.silent = false;
                 self.segmentation = false;
                 self.header = None;
+                self.grant = None;
+                self.vin = None;
+                self.block = None;
                 None
             }
             "ATCAF1" => Some(Widen::AutoFormatting),
@@ -690,33 +783,128 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_write_needs_a_simulated_vehicle_or_a_proven_entry() {
-        const PROVEN: (u16, u16) = (0x726, 0xDE0D);
-        let listed: Vec<_> = PROVEN_WRITES.iter().map(|w| (w.request, w.did)).collect();
-        assert_eq!(listed, [PROVEN], "every other write is unproven");
-        let write = [0x2E, 0xDE, 0x0B, 0x01, 0x4B, 0x0A, 0x8F];
+    const VIN: &str = "1FTEW1CP4GKF12345";
+    const FORD: &str = "ford-f150-2016";
+
+    /// The whole of block DE0B and the last digit of DE0D's first byte, on the BCM.
+    fn grant() -> WriteGrant {
+        let mut grant = WriteGrant::new(FORD, VIN).unwrap();
+        for digit in 0..10 {
+            grant.open_digit(0x726, 0xDE0B, digit);
+        }
+        grant.open_digit(0x726, 0xDE0D, 1);
+        grant
+    }
+
+    fn vin(g: &mut ReadOnlyGuard, vin: &str) {
+        g.asking(&READ_VIN);
+        g.answered(&READ_VIN, &[&[0x49, 0x02, 0x01], vin.as_bytes()].concat());
+    }
+
+    fn read(g: &mut ReadOnlyGuard, did: u16, data: &[u8]) {
+        let [hi, lo] = did.to_be_bytes();
+        g.asking(&[0x22, hi, lo]);
+        g.answered(&[0x22, hi, lo], &[&[0x62, hi, lo], data].concat());
+    }
+
+    /// Ready to write DE0B of the BCM, which holds zeros.
+    fn granted() -> ReadOnlyGuard {
         let mut g = ready();
-        assert_eq!(g.approve_write(&write, true), Err(Refusal::NoHeader));
         send(&mut g, "ATSH726");
-        for did in 0xDE00..=0xDEFFu16 {
-            let [hi, lo] = did.to_be_bytes();
-            let answer = g.approve_write(&[0x2E, hi, lo, 0x00], false);
-            if did == PROVEN.1 {
-                assert!(answer.is_ok());
-                continue;
-            }
+        g.grant(Some(grant()));
+        vin(&mut g, VIN);
+        read(&mut g, 0xDE0B, &[0; 4]);
+        g
+    }
+
+    const WRITE: [u8; 7] = [0x2E, 0xDE, 0x0B, 0x01, 0x4B, 0x0A, 0x8F];
+
+    #[test]
+    fn a_write_needs_a_grant_the_vin_and_a_read_of_its_own() {
+        let mut g = granted();
+        let a = g.approve_write(&WRITE).unwrap();
+        assert_eq!(a.as_bytes(), b"2EDE0B014B0A8F\r");
+        let not_read = Err(Refusal::NotRead {
+            request: 0x726,
+            did: 0xDE0B,
+        });
+        assert_eq!(g.approve_write(&WRITE), not_read, "one read, one write");
+        read(&mut g, 0xDE0C, &[0; 4]);
+        assert_eq!(g.approve_write(&WRITE), not_read, "another block");
+        read(&mut g, 0xDE0B, &[0; 4]);
+        send(&mut g, "ATSH720");
+        send(&mut g, "ATSH726");
+        assert!(g.check_write(&WRITE).is_ok());
+        // Asked again and not answered.
+        g.asking(&[0x22, 0xDE, 0x0B]);
+        assert_eq!(g.approve_write(&WRITE), not_read);
+
+        let mut g = granted();
+        for other in ["1FTEW1CP4GKF12346", "1FTEW1CP4GKF1234"] {
+            vin(&mut g, other);
+            assert_eq!(g.approve_write(&WRITE), Err(Refusal::OtherVehicle));
+        }
+        vin(&mut g, VIN);
+        assert!(g.check_write(&WRITE).is_ok());
+        g.asking(&READ_VIN);
+        assert_eq!(g.approve_write(&WRITE), Err(Refusal::OtherVehicle));
+
+        let mut g = granted();
+        g.grant(None);
+        assert!(matches!(
+            g.approve_write(&WRITE),
+            Err(Refusal::NotOpen { .. })
+        ));
+
+        // A reset forgets all of it.
+        let mut g = granted();
+        send(&mut g, "ATZ");
+        assert_eq!(g.approve_write(&WRITE), Err(Refusal::NoAutoFormatting));
+        send(&mut g, "ATCAF1");
+        assert_eq!(g.approve_write(&WRITE), Err(Refusal::NoHeader));
+        send(&mut g, "ATSH726");
+        assert!(matches!(
+            g.approve_write(&WRITE),
+            Err(Refusal::NotOpen { .. })
+        ));
+        // An ATSH that never reached the adapter names no module.
+        let mut g = granted();
+        let _undelivered = g.approve("ATSH726").unwrap();
+        assert_eq!(g.approve_write(&WRITE), Err(Refusal::NoHeader));
+    }
+
+    #[test]
+    fn only_open_digits_change() {
+        let mut g = granted();
+        let held = [0x12, 0x34, 0x56, 0x78];
+        read(&mut g, 0xDE0D, &held);
+        assert!(
+            g.check_write(&[0x2E, 0xDE, 0x0D, 0x1F, 0x34, 0x56, 0x78])
+                .is_ok()
+        );
+        for new in [
+            &[0x22, 0x34, 0x56, 0x78][..],
+            &[0x1F, 0x35, 0x56, 0x78],
+            &[0x1F, 0x34, 0x56, 0x79],
+            // Another length is another block.
+            &[0x1F, 0x34, 0x56],
+        ] {
+            let write = [&[0x2E, 0xDE, 0x0D], new].concat();
             assert_eq!(
-                answer,
-                Err(Refusal::Unproven {
+                g.approve_write(&write),
+                Err(Refusal::OutsideGrant {
                     request: 0x726,
-                    did
-                })
+                    did: 0xDE0D
+                }),
+                "{new:02X?}"
             );
         }
-        let a = g.approve_write(&write, true).unwrap();
-        assert_eq!(a.as_bytes(), b"2EDE0B014B0A8F\r");
-        // Only as-built blocks and only this service, simulated or not.
+        // A block with nothing open, though it was read.
+        read(&mut g, 0xDE0E, &held);
+        assert!(matches!(
+            g.approve_write(&[0x2E, 0xDE, 0x0E, 0x1F, 0x34, 0x56, 0x78]),
+            Err(Refusal::OutsideGrant { did: 0xDE0E, .. })
+        ));
         for other in [
             &[0x2E, 0xF1, 0x90, 0x31][..],
             &[0x2E, 0xDF, 0x00, 0x31],
@@ -725,44 +913,38 @@ mod tests {
             &[0x27, 0x01, 0x00, 0x00],
             &[],
         ] {
-            assert!(g.approve_write(other, true).is_err(), "{other:02X?}");
+            assert!(g.approve_write(other).is_err(), "{other:02X?}");
         }
-        send(&mut g, "ATZ");
-        assert_eq!(
-            g.approve_write(&write, true),
-            Err(Refusal::NoAutoFormatting)
-        );
-        send(&mut g, "ATCAF1");
-        assert_eq!(g.approve_write(&write, true), Err(Refusal::NoHeader));
-        // An ATSH that never reached the adapter names no module.
-        let _undelivered = g.approve("ATSH726").unwrap();
-        assert_eq!(g.approve_write(&write, true), Err(Refusal::NoHeader));
     }
 
     #[test]
-    fn the_extended_session_opens_only_where_a_proven_write_needs_it() {
-        const ENTRY: ProvenWrite = ProvenWrite {
-            vehicle: "a",
-            request: 0x726,
-            did: 0xDE0D,
-            bytes: &[],
-            extended_session: true,
-            evidence: "a test",
-        };
-        const WITHOUT: ProvenWrite = ProvenWrite {
-            request: 0x720,
-            extended_session: false,
-            ..ENTRY
-        };
-        let mut g = ReadOnlyGuard::proving(&[ENTRY, WITHOUT]);
-        send(&mut g, "ATCAF1");
-        assert_eq!(
-            g.approve_write(&EXTENDED_SESSION, false),
-            Err(Refusal::NoHeader)
-        );
-        send(&mut g, "ATSH726");
-        let a = g.approve_write(&EXTENDED_SESSION, false).unwrap();
+    fn no_grant_opens_a_locked_module_or_another_vehicle() {
+        assert!(WriteGrant::new("dodge-durango-2016", VIN).is_none());
+        assert!(WriteGrant::new(FORD, "").is_none());
+        let listed: Vec<u16> = LOCKED_MODULES.iter().map(|(r, _)| *r).collect();
+        assert_eq!(listed, [0x730, 0x737, 0x751, 0x760]);
+        for module in listed {
+            let mut grant = grant();
+            for digit in 0..8 {
+                grant.open_digit(module, 0xDE0B, digit);
+            }
+            assert!(!grant.covers(module, 0xDE0B, &[0], &[1]));
+            let mut g = granted();
+            send(&mut g, &format!("ATSH{module:03X}"));
+            g.grant(Some(grant));
+            read(&mut g, 0xDE0B, &[0; 4]);
+            for payload in [&WRITE[..], &EXTENDED_SESSION] {
+                assert_eq!(g.approve_write(payload), Err(Refusal::LockedModule(module)));
+            }
+        }
+    }
+
+    #[test]
+    fn the_extended_session_opens_only_on_a_granted_module() {
+        let mut g = granted();
+        let a = g.approve_write(&EXTENDED_SESSION).unwrap();
         assert_eq!(a.as_bytes(), b"1003\r");
+        assert!(g.check_write(&WRITE).is_ok(), "the read still stands");
         // No other session, and not through the door for reads.
         for other in [
             &[0x10, 0x01][..],
@@ -771,68 +953,65 @@ mod tests {
             &[0x10, 0x03, 0x00, 0x00],
             &[0x27, 0x01],
         ] {
-            assert!(g.approve_write(other, true).is_err(), "{other:02X?}");
+            assert!(g.approve_write(other).is_err(), "{other:02X?}");
         }
         assert!(matches!(
             refused(&mut g, "1003"),
             Refusal::Service { sid: 0x10, .. }
         ));
-        for module in ["ATSH720", "ATSH760"] {
-            send(&mut g, module);
-            assert!(matches!(
-                g.approve_write(&EXTENDED_SESSION, false),
-                Err(Refusal::Service { sid: 0x10, .. })
-            ));
-            assert!(g.approve_write(&EXTENDED_SESSION, true).is_ok());
-        }
+        send(&mut g, "ATSH720");
+        assert!(matches!(
+            g.approve_write(&EXTENDED_SESSION),
+            Err(Refusal::Service { sid: 0x10, .. })
+        ));
+        send(&mut g, "ATSH726");
+        vin(&mut g, "1FTEW1CP4GKF12346");
+        assert_eq!(
+            g.approve_write(&EXTENDED_SESSION),
+            Err(Refusal::OtherVehicle)
+        );
     }
 
     #[test]
     fn a_write_over_one_frame_needs_segmentation() {
-        const PROVEN: &[ProvenWrite] = &[ProvenWrite {
-            vehicle: "a",
-            request: 0x726,
-            did: 0xDE0D,
-            bytes: &[],
-            extended_session: false,
-            evidence: "a test",
-        }];
-        let mut long = vec![0x2E, 0xDE, 0x0D];
-        long.resize(13, 0x11);
-        let mut g = ReadOnlyGuard::proving(PROVEN);
-        send(&mut g, "ATCAF1");
-        send(&mut g, "ATSH726");
-        assert_eq!(g.approve_write(&long, false), Err(Refusal::NoSegmentation));
-        assert!(g.approve_write(&long[..7], false).is_ok());
+        let mut grant = WriteGrant::new(FORD, VIN).unwrap();
+        for digit in 0..2 * MAX_WRITE_BYTES {
+            grant.open_digit(0x726, 0xDE0D, digit);
+        }
+        let start = |g: &mut ReadOnlyGuard, bytes: usize| {
+            for c in ["ATZ", "ATCAF1", "ATSH726"] {
+                send(g, c);
+            }
+            g.grant(Some(grant.clone()));
+            vin(g, VIN);
+            read(g, 0xDE0D, &vec![0; bytes]);
+        };
+        let write = |bytes: usize| [&[0x2E, 0xDE, 0x0D][..], &vec![0x11; bytes]].concat();
+        let mut g = ready();
+        start(&mut g, 4);
+        assert!(g.approve_write(&write(4)).is_ok());
+        start(&mut g, 10);
+        assert_eq!(g.approve_write(&write(10)), Err(Refusal::NoSegmentation));
         // Told, but never delivered.
         let _undelivered = g.approve("STCSEGT1").unwrap();
-        assert_eq!(g.approve_write(&long, false), Err(Refusal::NoSegmentation));
+        assert_eq!(g.approve_write(&write(10)), Err(Refusal::NoSegmentation));
         send(&mut g, "STCSEGT1");
-        assert!(g.approve_write(&long, false).is_ok());
-        // The proof is of one block in one module.
-        let mut other = long.clone();
-        other[2] = 0x0E;
-        assert!(matches!(
-            g.approve_write(&other, false),
-            Err(Refusal::Unproven { did: 0xDE0E, .. })
-        ));
+        assert!(g.approve_write(&write(10)).is_ok());
         // Reads stay within one frame.
         assert_eq!(
             refused(&mut g, "22F188F113F18C11"),
             Refusal::TooLong { bytes: 8, limit: 7 }
         );
-        long.resize(MAX_WRITE_BYTES, 0);
-        assert!(g.approve_write(&long, false).is_ok());
-        long.push(0);
+        let most = MAX_WRITE_BYTES - 3;
+        read(&mut g, 0xDE0D, &vec![0; most]);
+        assert!(g.approve_write(&write(most)).is_ok());
+        read(&mut g, 0xDE0D, &vec![0; most + 1]);
         assert!(matches!(
-            g.approve_write(&long, false),
+            g.approve_write(&write(most + 1)),
             Err(Refusal::TooLong { bytes: 512, .. })
         ));
-        long.truncate(13);
-        for c in ["ATZ", "ATCAF1", "ATSH726"] {
-            send(&mut g, c);
-        }
-        assert_eq!(g.approve_write(&long, false), Err(Refusal::NoSegmentation));
+        start(&mut g, 10);
+        assert_eq!(g.approve_write(&write(10)), Err(Refusal::NoSegmentation));
     }
 
     #[test]

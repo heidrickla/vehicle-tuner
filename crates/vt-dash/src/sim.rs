@@ -1,6 +1,6 @@
 //! A simulated vehicle behind a simulated adapter: it speaks the STN/ELM command set and ISO-TP
 //! the way the real one prints them, holds the data of a saved read, and can be made to fail in
-//! the ways a write can fail. It is the only transport the guard lets an unproven write through to.
+//! the ways a write can fail. A write to it goes through the same guard as one to a real vehicle.
 
 use crate::vehicle::Merged;
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use vt_diag::profile::Profile;
 use vt_link::elm::parse_frame;
-use vt_link::guard::{EXTENDED_SESSION, MAX_REQUEST_BYTES, needs_extended_session};
+use vt_link::guard::{EXTENDED_SESSION, MAX_REQUEST_BYTES};
 use vt_link::isotp::reassemble;
 use vt_link::replay::{from_hex, to_hex};
 use vt_link::{Approved, Transport};
@@ -30,8 +30,10 @@ pub enum Fault {
     Refuse,
     /// The module says yes and keeps the old value.
     Ignored,
-    /// The module says yes and stores something else.
+    /// The module says yes and stores something else in the digits that were to change.
     Garbled,
+    /// The module says yes, stores the write and changes another part of the block as well.
+    GarbledBeside,
     /// The module does not answer the first frame of a long write.
     NoFlowControl,
     /// The module misses one frame of a long write, so it drops the message and says nothing.
@@ -65,8 +67,6 @@ struct Module {
     ids: BTreeMap<u16, Vec<u8>>,
     blocks: BTreeMap<u16, Vec<u8>>,
     codes: Vec<[u8; 4]>,
-    /// It refuses a write outside its extended session, as the real one did.
-    wants_session: bool,
     /// Its last request in the extended session.
     extended: Option<Instant>,
 }
@@ -129,7 +129,6 @@ impl SimVehicle {
                     ids,
                     blocks: m.blocks.clone(),
                     codes,
-                    wants_session: needs_extended_session(&profile.id, m.request),
                     extended: None,
                 },
             );
@@ -143,7 +142,6 @@ impl SimVehicle {
                 ids: BTreeMap::new(),
                 blocks: BTreeMap::new(),
                 codes: Vec::new(),
-                wants_session: false,
                 extended: None,
             });
         SimVehicle {
@@ -300,7 +298,8 @@ impl SimVehicle {
                 module.extended = Some(Instant::now());
                 Some(vec![0x50, 0x03, 0x00, 0x32, 0x01, 0xF4])
             }
-            [0x2E, ..] if module.wants_session && module.extended.is_none() => refuse(0x7F),
+            // As the F-150's body computer did (2026-12-23).
+            [0x2E, ..] if module.extended.is_none() => refuse(0x7F),
             [0x2E, hi, lo, data @ ..] => {
                 let did = u16::from_be_bytes([*hi, *lo]);
                 let Some(block) = module.blocks.get_mut(&did) else {
@@ -320,6 +319,14 @@ impl SimVehicle {
                     }
                     Fault::Ignored => {}
                     Fault::Garbled => {
+                        let old = std::mem::replace(block, data.to_vec());
+                        if let Some((b, was)) = block.iter_mut().zip(old).find(|(b, was)| *b != was)
+                        {
+                            let digit = if (*b ^ was) & 0xF0 == 0 { 0x01 } else { 0x10 };
+                            *b ^= if *b ^ digit == was { digit << 1 } else { digit };
+                        }
+                    }
+                    Fault::GarbledBeside => {
                         *block = data.to_vec();
                         if let Some(b) = block.last_mut() {
                             *b ^= 0xFF;
@@ -614,10 +621,6 @@ impl Transport for SimTransport {
 
     fn describe(&self) -> String {
         "simulated vehicle".into()
-    }
-
-    fn simulated(&self) -> bool {
-        true
     }
 }
 

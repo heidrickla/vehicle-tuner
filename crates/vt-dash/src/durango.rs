@@ -138,6 +138,8 @@ fn setting(title: &str, does: &str, options: &str, category: &str, on_screen: bo
         changed: false,
         featured: FEATURED.iter().position(|f| *f == title),
         writable: false,
+        open: false,
+        untried: false,
         reason: Some(reason.into()),
         note: match (note, labels.is_empty() && reason == NOT_MAPPED) {
             (Some(n), _) => Some(n),

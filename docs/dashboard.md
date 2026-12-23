@@ -26,7 +26,7 @@ Served on this computer alone, it answers only requests addressed to this comput
 | Page | Holds |
 |---|---|
 | Dashboard | battery voltage and what it says, voltage history, live values as gauges and a five-minute chart, the saved reads |
-| Settings | every setting the vehicle's map describes, with its value, its options, the factory's value where it differs, and why it is locked |
+| Settings | every setting the vehicle's map describes, with its value, its options, the factory's value where it differs, why it is locked, and whether it has yet to be changed on the real vehicle from here |
 | Modules | stored trouble codes, and each module by bus with its part numbers |
 | Changes | every change made from here, its outcome, and Restore |
 
@@ -43,7 +43,19 @@ For the F-150, a field with an on and an off becomes a toggle, one with a list o
 
 Choices that would overwrite another setting in the same digits are not offered. `tests/choices.rs` applies every choice, decodes the block again and holds that the setting says what was chosen and nothing else moved; `cargo nextest run -p vt-dash --run-ignored all` does it for the real map.
 
-A field stays read-only when the map marks it do not change, says it does not work on an F-150, disagrees with itself, spreads it over two lines, or gives no meaning for its values.
+An F-150 setting can be changed unless the table below locks it, on the truck and on the simulated one alike. A setting nobody has changed on the real truck from here yet says so in its row; that is information and locks nothing. The page takes it from the changes recorded for the real truck.
+
+| Locked | Why |
+|---|---|
+| all settings of 730 (steering), 737 and 751 (airbags), 760 (brakes and stability) | a mistake there could hurt someone; the guard holds the same list |
+| the steering column lock (ESCL, SCL) | it can lock the steering |
+| marked do not change, does not work on an F-150, not decoded correctly, or described in two ways that disagree | the map says so |
+| the transit lock | reported to be written only once |
+| a value over two lines, or in digits that hold other settings | a write would change something else |
+| no meaning, or no other value, in the map | there is nothing to choose |
+| everything on the Durango | no byte of it has been located |
+
+On the owner's truck that leaves 960 of 1232 open. The steering column module (724) is not on the list: it holds the stalks and the wheel buttons.
 
 ## Making a change
 
@@ -53,19 +65,21 @@ A field stays read-only when the map marks it do not change, says it does not wo
 | the engine computer names this vehicle | another VIN, or none |
 | its speed reads 0 | a speed, or no answer |
 | the block is read again | it no longer holds what the page showed |
-| the module's extended session is opened, where it is known to want one for a write | it refuses, or does not answer |
+| the module's extended session is opened (`10 03`) | it refuses, or does not answer |
 | the block is saved to `backups/` and the change to `changes.jsonl`, on the disk | either fails |
-| the block is written (0x2E) | the guard ([core.md](core.md#read-only-guard)): on a real vehicle, anything not in `PROVEN_WRITES` |
+| the block is written (0x2E) | the guard ([core.md](core.md#read-only-guard)): another VIN, a locked module, a block not just read, or a change outside the setting's own digits |
 | the block is read back, and what it holds decides the outcome; after a write with no final answer it is read for up to 3 seconds, as the module may still be storing it | |
 
 | Outcome | Meaning | Restore |
 |---|---|---|
 | written and read back | it holds what was asked | puts back the setting's own digits, leaving the rest of the block as it is; refused once those digits have been changed again |
-| not changed | it still holds the old value: refused, or accepted and not kept | nothing to restore |
-| holds something else | neither value | puts back the whole saved block; refused once the block has changed again, and on a real vehicle when that would change a byte not proven there |
+| not changed | it still holds the old value: refused, with what the module's answer means, or accepted and not kept | nothing to restore |
+| holds something else | neither value | puts back the whole saved block; refused once the block has changed again, or when that would change a digit no open setting owns; the original is then in `backups/` |
 | not known | the connection went during the write, or the block could not be read back | settled the next time the block is read: at the next connection, or before the next write to it |
 
 On the F-150 on 2026-12-23, with the engine idling, a full read took 70 seconds for 19 modules. Two others and one connection ended early on pauses of the phone's network ([core.md](core.md#command-layer)); the link now waits longer than those, and a read that still loses the adapter resets it and carries on.
+
+No setting of the map is kept in more than one block, so each change is one write; one that would need several stays locked.
 
 ## The first write to a real vehicle
 
@@ -80,17 +94,15 @@ Made on the F-150 on 2026-12-23, with the owner's yes: Headlight off delay to 30
 
 The BCM asked for no key. A full read afterwards showed no other block changed. The owner kept the 30 seconds, so putting the old value back has only been done on the simulated vehicle; whether the lamps stay on for 30 seconds was not timed.
 
-It unlocks the headlight delay, for all keys together or one at a time: bytes 5 to 9 of the block. The other settings of that block (electric charge port, steering column lock) and every other setting stay locked, on this truck and on the Durango. That another block or module takes a write the same way is likely for this BCM and unknown for the rest.
-
-Another setting is proven the same way: the owner's yes for that write, an entry in a build that is not landed, the write and its read-back, then the entry with its record.
+Every other setting takes the same steps and has not been written to the truck from here. That another block of the BCM takes a write the same way is likely; what the other modules answer is unknown.
 
 | If | Then |
 |---|---|
-| the module refuses it | nothing changed. `securityAccessDenied` (33) means it wants a key, which the guard never sends; stop there |
+| the module refuses it | nothing changed. `securityAccessDenied` (33) means it wants a key, which the guard never sends, so that module's settings cannot be changed from here |
 | the module does not open the session | nothing was written |
 | the adapter could not send the rest of the message, or the module did not answer | the read-back says which value it holds |
 | the connection drops, or the adapter stops answering | connect again: the block is read and the change settled |
 
 ## The simulated vehicle
 
-Connect, then Use the simulated vehicle. It is a copy of the newest saved read behind a simulated adapter in the same program, driven through the same link, guard and write steps as a real one. Its changes stay in memory. Under Connection it can pretend to be moving, to have the ignition off, not to open the session a write needs, to refuse a write, to ignore or garble it, not to let a long one through, to have no room for it, to lose a frame of it or get them out of order, to store or answer it late, not to answer the read-back, to drop the connection before, during or after it, or to have been changed by someone else. `crates/vt-dash/tests/dashboard.rs` runs each of these.
+Connect, then Use the simulated vehicle. It is a copy of the newest saved read behind a simulated adapter in the same program, driven through the same link, guard and write steps as a real one. Its changes stay in memory. Under Connection it can pretend to be moving, to have the ignition off, not to open the session a write needs, to refuse a write, to ignore or garble it, to change another part of the block as well, not to let a long one through, to have no room for it, to lose a frame of it or get them out of order, to store or answer it late, not to answer the read-back, to drop the connection before, during or after it, or to have been changed by someone else. `crates/vt-dash/tests/dashboard.rs` runs each of these.

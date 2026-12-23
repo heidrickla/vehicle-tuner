@@ -16,12 +16,6 @@ pub trait Transport {
 
     /// Where the bytes go, for the snapshot (never a credential).
     fn describe(&self) -> String;
-
-    /// Whether the vehicle behind this transport is simulated. Only a simulator says yes, and the
-    /// guard lets an unproven write through to nothing else.
-    fn simulated(&self) -> bool {
-        false
-    }
 }
 
 impl<T: Transport + ?Sized> Transport for Box<T> {
@@ -33,9 +27,6 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
     }
     fn describe(&self) -> String {
         (**self).describe()
-    }
-    fn simulated(&self) -> bool {
-        (**self).simulated()
     }
 }
 

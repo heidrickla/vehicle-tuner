@@ -10,7 +10,7 @@
 //! Every read keeps at most `BYTES_KEPT` of what comes and counts the rest; an answer longer than
 //! that is not parsed, and puts the link out of step the same way.
 
-use crate::guard::{Approved, MAX_REQUEST_BYTES, ReadOnlyGuard, Refusal};
+use crate::guard::{Approved, MAX_REQUEST_BYTES, ReadOnlyGuard, Refusal, WriteGrant};
 use crate::isotp::{self, Frame, FrameError, Message};
 use crate::replay::to_hex;
 use crate::transport::Transport;
@@ -355,28 +355,28 @@ impl<T: Transport> Link<T> {
         self.vehicle_request(payload, |link, hex| link.approve(hex))
     }
 
-    /// Sends an as-built write to the current target. The guard refuses it unless the write is
-    /// proven or the transport is a simulated vehicle. One longer than a frame goes out as a first
+    /// What `request_write` may change, until the next reset; None for nothing.
+    pub fn grant_writes(&mut self, grant: Option<WriteGrant>) {
+        self.guard.grant(grant);
+    }
+
+    /// Sends an as-built write to the current target. The guard holds it against the grant, and
+    /// the VIN and block this link read itself. One longer than a frame goes out as a first
     /// frame, the module's flow control, then consecutive frames; the adapter does that itself
     /// once told to (STCSEGT1), which it is before each one and only when the write may go.
     pub fn request_write(&mut self, payload: &[u8]) -> Result<Reply, LinkError> {
         self.target.ok_or(LinkError::NoTarget)?;
         self.in_step()?;
-        let simulated = self.transport.simulated();
         let refused = |refusal| LinkError::Refused {
             line: to_hex(payload),
             refusal,
         };
         if payload.len() > MAX_REQUEST_BYTES {
-            self.guard
-                .check_write(payload, simulated)
-                .map_err(refused)?;
+            self.guard.check_write(payload).map_err(refused)?;
             self.expect_ok(SPLIT_LONG_REQUESTS)?;
         }
         self.vehicle_request(payload, |link, _| {
-            link.guard
-                .approve_write(payload, simulated)
-                .map_err(refused)
+            link.guard.approve_write(payload).map_err(refused)
         })
     }
 
@@ -389,6 +389,7 @@ impl<T: Transport> Link<T> {
         let hex = to_hex(payload);
         self.in_step()?;
         let approved = approve(self, &hex)?;
+        self.guard.asking(payload);
         let lines = self.send_approved(&approved, self.timeouts.request)?;
         let mut record = RequestRecord {
             request_id: format!("{:03X}", t.request),
@@ -401,6 +402,9 @@ impl<T: Transport> Link<T> {
         let result = classify(&hex, u32::from(t.response), long, &lines);
         record.status = match &result {
             Ok(Reply::Messages(m)) => {
+                for m in m {
+                    self.guard.answered(payload, &m.data);
+                }
                 record.messages = m
                     .iter()
                     .map(|m| MessageRecord {
@@ -874,33 +878,38 @@ mod tests {
         format!("{{\"tx\":\"{cmd}\\r\"}}\n{{\"rx\":\"OK\\r\\r>\"}}\n")
     }
 
-    /// A write of 13 bytes to a block proven for this test, on a transport that is not simulated:
+    /// A write of 13 bytes to a block that is open to it, with the VIN and the block read first:
     /// what the adapter answers to STCSEGT1 and to the write, and what the link makes of it.
     fn long_write(split: &str, answer: &str) -> (Result<Reply, LinkError>, Vec<String>) {
-        const PROVEN: &[crate::ProvenWrite] = &[crate::ProvenWrite {
-            vehicle: "a",
-            request: 0x726,
-            did: 0xDE0D,
-            bytes: &[],
-            extended_session: false,
-            evidence: "a test",
-        }];
-        let mut script = String::new();
-        for c in ["ATCAF1", "ATSH726", "ATCRA72E", "STCFCPC", "STCFCPA726,72E"] {
+        let mut script = ok("ATCAF1");
+        for c in ["ATSH726", "ATCRA72E", "STCFCPC", "STCFCPA726,72E"] {
             script += &ok(c);
         }
-        script += &format!("{{\"tx\":\"STCSEGT1\\r\"}}\n{{\"rx\":\"{split}\\r\\r>\"}}\n");
-        script += &format!(
-            "{{\"tx\":\"2EDE0D00112233445566778899\\r\"}}\n{{\"rx\":\"{answer}\\r\\r>\"}}\n"
+        let mut say = |sent: &str, lines: &str| {
+            script += &format!("{{\"tx\":\"{sent}\\r\"}}\n{{\"rx\":\"{lines}\\r\\r>\"}}\n");
+        };
+        say(
+            "0902",
+            "72E1014490201314654\\r72E2145573143503447\\r72E224B463132333435",
         );
+        say("22DE0D", "72E100D62DE0D000000\\r72E2100000000000000");
+        say("STCSEGT1", split);
+        say("2EDE0D00112233445566778899", answer);
         let mut l = link(&script);
-        l.guard = ReadOnlyGuard::proving(PROVEN);
         l.expect_ok("ATCAF1").unwrap();
         l.set_target(Target {
             request: 0x726,
             response: 0x72E,
         })
         .unwrap();
+        let mut grant = WriteGrant::new("ford-f150-2016", "1FTEW1CP4GKF12345").unwrap();
+        for digit in 0..20 {
+            grant.open_digit(0x726, 0xDE0D, digit);
+        }
+        l.grant_writes(Some(grant));
+        for read in [&[0x09, 0x02][..], &[0x22, 0xDE, 0x0D]] {
+            assert!(matches!(l.request(read), Ok(Reply::Messages(_))));
+        }
         let payload = crate::replay::from_hex("2EDE0D00112233445566778899").unwrap();
         let r = l.request_write(&payload);
         assert!(l.out_of_step().is_none());

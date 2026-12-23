@@ -1,8 +1,8 @@
 //! What the pages show and what they may ask for, apart from HTTP.
 
-use crate::plan::{OUTSIDE_PROOF, Plan};
+use crate::plan::Plan;
 use crate::session::{Bench, Command, Opener, ReadInfo, Session, Shared, lock};
-use crate::settings::{Connection, NOT_PROVEN, Setting, permit};
+use crate::settings::{Connection, NOT_OPEN, NOT_OPEN_WHOLE, Setting, grant, mark_untried, permit};
 use crate::sim::{Fault, SimTransport, SimVehicle};
 use crate::store::{Change, LastLive, Store, Volts};
 use crate::vehicle::{Code, Maker, Merged, ModuleState, Vehicle, module_title, vin_tail};
@@ -14,8 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use vt_diag::pids;
-use vt_link::guard::proven_write;
-use vt_link::{Address, Transport};
+use vt_link::{Address, Transport, WriteGrant};
 use vt_probe::{Options, compact_timestamp, iso_timestamp, now_unix};
 
 pub struct Config {
@@ -53,7 +52,7 @@ pub struct App {
     vehicles: Vec<Shown>,
     session: Mutex<Option<Session>>,
     /// Plans shown and not yet confirmed, good only for the connection they were made on.
-    plans: Mutex<HashMap<String, Plan>>,
+    plans: Mutex<HashMap<String, (Plan, WriteGrant)>>,
     count: AtomicU64,
     pub notes: Vec<String>,
 }
@@ -278,7 +277,8 @@ impl App {
         // Taken before the data, so a change in between makes the page load again.
         let revision = *lock(&side.revision);
         let merged = lock(&side.merged).clone();
-        let settings = self.settings(v, &merged, connection);
+        let mut settings = self.settings(v, &merged, connection);
+        mark_untried(&mut settings, &shown.real.store.changes());
         let settings_note = match v.maker {
             Maker::Dodge => Some(DURANGO_NOTE),
             Maker::Ford if v.map.is_none() => Some(NO_MAP_NOTE),
@@ -491,7 +491,20 @@ impl App {
         )
     }
 
-    fn keep(&self, plan: Plan, simulated: bool) -> PlanView {
+    /// Holds a plan until the page confirms it, with what the guard may let through for it.
+    fn keep(
+        &self,
+        plan: Plan,
+        settings: &[Setting],
+        vin: Option<&str>,
+        simulated: bool,
+    ) -> Result<PlanView, String> {
+        let only = (!plan.whole).then_some(plan.setting.as_str());
+        let block = (plan.request, plan.did);
+        let grant = grant(settings, &plan.vehicle, vin, block, only)?;
+        if !grant.covers(plan.request, plan.did, &plan.old_data, &plan.new_data) {
+            return Err(if plan.whole { NOT_OPEN_WHOLE } else { NOT_OPEN }.into());
+        }
         let view = PlanView {
             id: plan.id.clone(),
             title: plan.title.clone(),
@@ -507,8 +520,8 @@ impl App {
         let mut plans = lock(&self.plans);
         // One question is on the page at a time.
         plans.clear();
-        plans.insert(plan.id.clone(), plan);
-        view
+        plans.insert(plan.id.clone(), (plan, grant));
+        Ok(view)
     }
 
     pub fn plan(&self, id: &str, setting: &str, choice: &str) -> Result<PlanView, String> {
@@ -522,7 +535,12 @@ impl App {
             .ok_or_else(|| format!("no setting {setting:?}"))?;
         let (plan_id, at) = self.stamp();
         let plan = Plan::change_to(plan_id, at, id, s, choice, &merged)?;
-        Ok(self.keep(plan, connection == Connection::Simulated))
+        self.keep(
+            plan,
+            &all,
+            merged.vin.as_deref(),
+            connection == Connection::Simulated,
+        )
     }
 
     pub fn restore(&self, id: &str, change: &str) -> Result<PlanView, String> {
@@ -532,29 +550,25 @@ impl App {
             .store
             .change(change)
             .ok_or_else(|| format!("no change {change:?}"))?;
-        match connection {
-            Connection::None => return Err("Connect first.".into()),
-            Connection::Simulated => {}
-            Connection::Vehicle => {
-                if proven_write(id, c.request, c.did).is_none() {
-                    return Err(NOT_PROVEN.into());
-                }
-            }
+        if connection == Connection::None {
+            return Err("Connect first.".into());
         }
         let merged = lock(&side.merged).clone();
         let (plan_id, at) = self.stamp();
         let plan = Plan::restore(plan_id, at, id, &c, &merged)?;
-        if connection == Connection::Vehicle && !plan.proven() {
-            return Err(OUTSIDE_PROOF.into());
-        }
-        Ok(self.keep(plan, connection == Connection::Simulated))
+        self.keep(
+            plan,
+            &self.settings(&shown.vehicle, &merged, connection),
+            merged.vin.as_deref(),
+            connection == Connection::Simulated,
+        )
     }
 
     /// Sends a plan the page has confirmed. Each is good once.
     pub fn write(&self, plan: &str) -> Result<(), String> {
         let session = lock(&self.session);
         let s = session.as_ref().ok_or("Connect first.")?;
-        let plan = lock(&self.plans)
+        let (plan, grant) = lock(&self.plans)
             .remove(plan)
             .ok_or("That question has expired. Choose again.")?;
         if s.vehicle != plan.vehicle {
@@ -566,7 +580,7 @@ impl App {
                 v.flip(plan.request, plan.did);
             }
         }
-        s.send(Command::Write(Box::new(plan)))
+        s.send(Command::Write(Box::new(plan), grant))
     }
 }
 

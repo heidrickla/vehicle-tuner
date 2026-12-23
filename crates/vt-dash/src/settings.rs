@@ -2,9 +2,12 @@
 //! writes. `f150` generates the Ford's from the as-built map, `durango` the Dodge's from its
 //! settings list.
 
+use crate::store::{Change, Status};
 use crate::vehicle::{Merged, line_place};
 use serde::{Deserialize, Serialize};
-use vt_link::guard::proven_write;
+use std::collections::BTreeSet;
+use vt_link::WriteGrant;
+use vt_link::guard::{WRITABLE_VEHICLES, locked_module};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -71,7 +74,12 @@ pub struct Setting {
     /// Its place among the settings shown first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub featured: Option<usize>,
+    /// Whether it can be changed on this connection.
     pub writable: bool,
+    /// Whether it can be changed at all, once a vehicle is connected.
+    pub open: bool,
+    /// Whether an open one has never been changed on the real vehicle from here.
+    pub untried: bool,
     /// Why it cannot be changed, when it cannot.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -90,70 +98,111 @@ pub enum Connection {
     Simulated,
 }
 
-pub const NOT_PROVEN: &str = "This has not been changed from here on the real vehicle yet, so it is locked until a write of it has been tried and read back. You can try it on the simulated vehicle.";
 pub const NOT_CONNECTED: &str = "Connect to the vehicle to change this.";
+const NOT_THIS_VEHICLE: &str = "The tool does not change settings on this vehicle.";
+const SEVERAL_BLOCKS: &str =
+    "This is kept in more than one block, and the tool changes one block at a time.";
+/// Why a write may not go: it would touch what is locked.
+pub const NOT_OPEN: &str =
+    "This would change settings that are locked, so the tool will not write it.";
+pub const NOT_OPEN_WHOLE: &str = "The block now differs in settings that are locked as well, so the tool will not put the whole of it back. The original is in the backups folder.";
+/// Why nothing is written to a vehicle nobody has told apart from the next.
+pub const NO_VIN: &str = "Neither the vehicle's profile nor a saved read names its VIN, so it is not certain that this is the right one.";
 
-/// Decides whether each setting can be changed on this connection. A reason already set is a fact
-/// of the setting itself, so it stands on any connection.
+/// Decides whether each setting can be changed, and whether on this connection. A reason already
+/// set is a fact of the setting itself, so it stands.
 pub fn permit(settings: &mut [Setting], vehicle: &str, connection: Connection) {
     for s in settings {
-        if s.reason.is_some() || s.kind == Kind::Info {
-            s.writable = false;
-            continue;
+        if s.reason.is_none() && s.kind != Kind::Info {
+            s.reason = if !WRITABLE_VEHICLES.contains(&vehicle) {
+                Some(NOT_THIS_VEHICLE.into())
+            } else {
+                match s.block() {
+                    None => Some(SEVERAL_BLOCKS.into()),
+                    Some((request, _)) => locked_module(request).map(|what| {
+                        format!("This module runs the {what}, so the tool does not change it.")
+                    }),
+                }
+            };
+            s.open = s.reason.is_none();
         }
-        let proven = s.block().is_some_and(|(request, did)| {
-            proven_write(vehicle, request, did).is_some_and(|w| s.within(w.bytes))
-        });
-        (s.writable, s.reason) = match connection {
-            Connection::Simulated => (true, None),
-            _ if !proven => (false, Some(NOT_PROVEN.into())),
-            Connection::Vehicle => (true, None),
-            Connection::None => (false, Some(NOT_CONNECTED.into())),
-        };
+        s.writable = s.open && connection != Connection::None;
+        if s.open && !s.writable {
+            s.reason = Some(NOT_CONNECTED.into());
+        }
     }
 }
 
+/// Marks the open settings no write to the real vehicle has ever changed, from the changes made to
+/// it from here.
+pub fn mark_untried(settings: &mut [Setting], changes: &[Change]) {
+    let tried: BTreeSet<(&str, u8)> = changes
+        .iter()
+        .filter(|c| c.status == Status::Verified)
+        .flat_map(|c| &c.old_digits)
+        .flat_map(|d| d.nibbles.iter().map(|n| (d.address.as_str(), *n)))
+        .collect();
+    for s in settings {
+        s.untried = s.open
+            && !s
+                .digits()
+                .all(|(a, nibbles)| nibbles.iter().all(|n| tried.contains(&(a, *n))));
+    }
+}
+
+/// What the guard may let through for one write to a block: the digits of the setting named, or
+/// of every open setting in the block when it is to be put back whole.
+pub fn grant(
+    settings: &[Setting],
+    vehicle: &str,
+    vin: Option<&str>,
+    (request, did): (u16, u16),
+    only: Option<&str>,
+) -> Result<WriteGrant, String> {
+    let mut grant = WriteGrant::new(vehicle, vin.ok_or(NO_VIN)?).ok_or(NO_VIN)?;
+    for s in settings
+        .iter()
+        .filter(|s| s.open && only.is_none_or(|id| s.id == id))
+    {
+        for (address, nibbles) in s.digits() {
+            match line_place(address) {
+                Some((r, d, offset)) if (r, d) == (request, did) => {
+                    for n in nibbles {
+                        grant.open_digit(request, did, offset * 2 + usize::from(*n));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(grant)
+}
+
 impl Setting {
-    fn places(&self) -> impl Iterator<Item = &str> {
-        self.choices
+    /// Every place a choice can change, as a line's label and digits of its data.
+    pub fn digits(&self) -> impl Iterator<Item = (&str, &[u8])> {
+        let choices = self
+            .choices
             .iter()
-            .flat_map(|c| c.sets.iter().map(|s| s.address.as_str()))
-            .chain(
-                self.number
-                    .iter()
-                    .flat_map(|n| n.slots.iter().map(|(a, _)| a.as_str())),
-            )
+            .flat_map(|c| c.sets.iter().map(|d| (d.address.as_str(), &d.nibbles[..])));
+        let slots = self.number.iter().flat_map(|n| {
+            n.slots
+                .iter()
+                .map(|(a, nibbles)| (a.as_str(), &nibbles[..]))
+        });
+        choices.chain(slots)
     }
 
     /// The one block every choice writes to, as its module's request ID and its DID.
     pub fn block(&self) -> Option<(u16, u16)> {
         let mut found = None;
-        for address in self.places() {
+        for (address, _) in self.digits() {
             let (request, did, _) = line_place(address)?;
             if *found.get_or_insert((request, did)) != (request, did) {
                 return None;
             }
         }
         found
-    }
-
-    /// Whether every digit a choice can change lies in these bytes of the block.
-    fn within(&self, bytes: &[usize]) -> bool {
-        let choices = self
-            .choices
-            .iter()
-            .flat_map(|c| c.sets.iter().map(|d| (d.address.as_str(), &d.nibbles)));
-        let slots = self
-            .number
-            .iter()
-            .flat_map(|n| n.slots.iter().map(|(a, nibbles)| (a.as_str(), nibbles)));
-        choices.chain(slots).all(|(address, nibbles)| {
-            line_place(address).is_some_and(|(_, _, offset)| {
-                nibbles
-                    .iter()
-                    .all(|n| bytes.contains(&(offset + usize::from(n / 2))))
-            })
-        })
     }
 
     /// The label and digits a control's value stands for.
@@ -301,7 +350,8 @@ mod tests {
     }
 
     #[test]
-    fn a_real_vehicle_unlocks_only_proven_writes() {
+    fn a_setting_opens_unless_its_module_or_the_map_locks_it() {
+        const FORD: &str = "ford-f150-2016";
         let at = |slots: &[(&str, &[u8])], reason: Option<&str>| Setting {
             id: "x".into(),
             title: "X".into(),
@@ -327,39 +377,54 @@ mod tests {
             changed: false,
             featured: None,
             writable: false,
+            open: false,
+            untried: false,
             reason: reason.map(Into::into),
             note: None,
             read_at: None,
         };
         let delay: (&str, &[u8]) = ("726-14-02", &[0, 1]);
-        let setting = |reason| at(&[delay], reason);
-        // The rest of the proven block, a control that reaches into it, another block.
-        let shut: [&[(&str, &[u8])]; 4] = [
-            &[("726-14-01", &[0, 1])],
-            &[("726-14-01", &[9])],
-            &[delay, ("726-14-01", &[8, 9])],
-            &[("726-15-02", &[0, 1])],
+        let mut s = vec![
+            at(&[delay], None),
+            at(&[delay], Some("the map marks it")),
+            at(&[("737-02-01", &[0, 1])], None),
+            at(&[delay, ("726-15-02", &[0, 1])], None),
         ];
-        for connection in [Connection::None, Connection::Vehicle] {
-            let mut s: Vec<_> = shut.iter().map(|slots| at(slots, None)).collect();
-            permit(&mut s, "ford-f150-2016", connection);
-            for s in &s {
-                assert!(!s.writable);
-                assert_eq!(s.reason.as_deref(), Some(NOT_PROVEN));
-            }
-            let mut other = [setting(None)];
-            permit(&mut other, "dodge-durango-2016", connection);
-            assert_eq!(other[0].reason.as_deref(), Some(NOT_PROVEN));
-        }
-        let mut s = [setting(None), setting(Some("the map marks it"))];
-        permit(&mut s, "ford-f150-2016", Connection::Vehicle);
-        assert!(s[0].writable && !s[1].writable);
-        let mut s = [setting(None)];
-        permit(&mut s, "ford-f150-2016", Connection::None);
+        let shut = |s: &[Setting]| -> Vec<String> {
+            assert!(s[1..].iter().all(|s| !s.writable && !s.open));
+            s[1..].iter().filter_map(|s| s.reason.clone()).collect()
+        };
+        permit(&mut s, FORD, Connection::Vehicle);
+        assert!(s[0].writable && s[0].open && s[0].reason.is_none());
+        let why = shut(&s);
+        assert_eq!(why[0], "the map marks it");
+        assert!(why[1].contains("airbags") && why[2] == SEVERAL_BLOCKS);
+        permit(&mut s, FORD, Connection::None);
+        assert!(s[0].open && !s[0].writable);
         assert_eq!(s[0].reason.as_deref(), Some(NOT_CONNECTED));
-        let mut s = [setting(None), setting(Some("the map marks it"))];
-        permit(&mut s, "ford-f150-2016", Connection::Simulated);
-        assert!(s[0].writable && !s[1].writable);
+        assert_eq!(shut(&s), why);
+        let mut other = [at(&[delay], None)];
+        permit(&mut other, "dodge-durango-2016", Connection::Vehicle);
+        assert_eq!(other[0].reason.as_deref(), Some(NOT_THIS_VEHICLE));
+
+        // Byte 5 of the block and nothing beside it; every open setting's digits when put back.
+        let vin = Some("1FTEW1CP4GKF12345");
+        let block = (0x726, 0xDE0D);
+        s[0].id = "delay".into();
+        let old = [0u8; 10];
+        let with = |byte: usize| {
+            let mut new = old;
+            new[byte] = 0x1E;
+            new
+        };
+        for only in [Some("delay"), None] {
+            let g = grant(&s, FORD, vin, block, only).unwrap();
+            let open = |byte| g.covers(block.0, block.1, &old, &with(byte));
+            assert_eq!((0..10).filter(|b| open(*b)).collect::<Vec<_>>(), [5]);
+        }
+        let g = grant(&s, FORD, vin, block, Some("x")).unwrap();
+        assert!(!g.covers(block.0, block.1, &old, &with(5)));
+        assert_eq!(grant(&s, FORD, None, block, None).unwrap_err(), NO_VIN);
         let (label, sets) = s[0].resolve("20").unwrap();
         assert_eq!(
             (label.as_str(), sets[0].digits.as_str()),

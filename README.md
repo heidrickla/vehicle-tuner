@@ -1,6 +1,6 @@
 # vehicle-tuner
 
-Diagnostics, a dashboard, live data logging and as-built decoding for a 2016 Ford F-150 and a 2016 Dodge Durango through an OBDLink MX adapter, with an Android bridge app and module maps for both and a 2021 GMC Sierra 1500. It reads; settings can be changed on a simulated vehicle, and on a real one once a write has been proven there.
+Diagnostics, a dashboard, live data logging and as-built decoding for a 2016 Ford F-150 and a 2016 Dodge Durango through an OBDLink MX adapter, with an Android bridge app and module maps for both and a 2021 GMC Sierra 1500. It reads, and the dashboard can change the F-150's settings, on the truck or on a simulated copy of it.
 
 | Dashboard | Settings, on a phone |
 |---|---|

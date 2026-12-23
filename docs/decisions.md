@@ -14,6 +14,7 @@ Settled for this project.
 | 5 | AI: Anthropic's API first, a local model selectable. Three operating modes chosen by the human: chat (read-only), advisor (each write approved by the human), closed loop (bounded, within an allowlist the human sets). |
 | 5a | Programming is deterministic; the AI is an assistant. Every write is computed by the engine from the typed map: a named setting and value become block bytes and a checksum, and are validated, previewed, written and read back by code. The AI explains, searches the map, proposes settings and reads logs, but its output is never the bytes sent to a module. In every mode, including closed loop, a write is a plan the engine can check and replay. |
 | 6 | Default write safeguards, settings the user can change: the truck parked at 0 mph, a backup of the module taken first, and a readback after. RCM, ABS and PSCM writes need the human's approval. |
+| 6a | The dashboard offers every F-150 setting the map gives a meaning and another value for, without a trial write of each (2026-12-23). The settings of the RCM, ABS and PSCM, the steering column lock, and what the map warns about stay locked. |
 | 7 | The system is fully mapped before anything is written to the truck. |
 | 8 | New code is Rust. |
 | 9 | Source data: `data/source/FORScan2015-2020F150s-Livnitup.xlsx` (community spreadsheet, no stated license) stays out of git, and so does the map derived from it, `data/source/f150-2015-2020.json`; the tools work without the map. |

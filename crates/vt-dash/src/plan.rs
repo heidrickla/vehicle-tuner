@@ -6,7 +6,6 @@ use crate::store::{Change, Status};
 use crate::vehicle::Merged;
 use serde::Serialize;
 use std::collections::BTreeSet;
-use vt_link::guard::proven_write;
 use vt_link::replay::{from_hex, to_hex};
 use vt_probe::probe::as_built_lines;
 
@@ -26,6 +25,8 @@ pub struct Plan {
     pub new_data: Vec<u8>,
     pub old_digits: Vec<DigitSet>,
     pub restores: Option<String>,
+    /// Whether it puts the whole block back, not one setting's digits.
+    pub whole: bool,
     pub notes: Vec<String>,
 }
 
@@ -36,24 +37,7 @@ pub struct LineChange {
     pub after: String,
 }
 
-/// The modules a mistake in which could hurt someone (decision 6).
-const NEED_CARE: &[(u16, &str)] = &[
-    (0x737, "airbags"),
-    (0x751, "airbags"),
-    (0x760, "brakes"),
-    (0x730, "steering"),
-];
-
-/// Why a restore of a whole block may not go to a real vehicle.
-pub const OUTSIDE_PROOF: &str = "The block now differs in settings this tool has not proven it can write, so it will not put the whole block back. Another tool may have changed them.";
-
 impl Plan {
-    /// Whether a real vehicle may be sent this: the block is proven and only its proven bytes change.
-    pub fn proven(&self) -> bool {
-        proven_write(&self.vehicle, self.request, self.did)
-            .is_some_and(|w| w.covers(&self.old_data, &self.new_data))
-    }
-
     pub fn change_to(
         id: String,
         at: String,
@@ -105,7 +89,8 @@ impl Plan {
             new_data,
             old_digits,
             restores: None,
-            notes: s.note.iter().cloned().chain(care(request)).collect(),
+            whole: false,
+            notes: s.note.iter().cloned().collect(),
         })
     }
 
@@ -128,7 +113,7 @@ impl Plan {
             .cloned()
             .ok_or("the block has not been read")?;
         let block = |hex: &str| from_hex(hex).ok_or("the saved block is not readable");
-        let mut notes: Vec<String> = care(c.request).into_iter().collect();
+        let mut notes = Vec::new();
         let new_data = match c.status {
             Status::Verified => {
                 let written = block(&c.new_data)?;
@@ -197,6 +182,7 @@ impl Plan {
             old_data: now,
             new_data,
             restores: Some(c.id.clone()),
+            whole: c.status == Status::Mismatch,
             notes,
         })
     }
@@ -269,13 +255,4 @@ fn same_digits(a: &[u8], b: &[u8], places: &[DigitSet]) -> Result<bool, String> 
             .collect())
     };
     Ok(taken(a)? == taken(b)?)
-}
-
-fn care(request: u16) -> Option<String> {
-    NEED_CARE
-        .iter()
-        .find(|(r, _)| *r == request)
-        .map(|(_, what)| {
-            format!("This module runs the {what}. Change it only if you are sure what it does.")
-        })
 }

@@ -20,10 +20,9 @@ use std::time::{Duration, Instant};
 use vt_diag::profile::Profile;
 use vt_diag::{DiagError, Read, identity, nrc, obd, pids, uds};
 use vt_link::elm::SPLIT_LONG_REQUESTS;
-use vt_link::guard::needs_extended_session;
 use vt_link::isotp::FrameError;
 use vt_link::replay::{from_hex, to_hex};
-use vt_link::{Link, LinkError, Reset, Target, Transport};
+use vt_link::{Link, LinkError, Reset, Target, Transport, WriteGrant};
 use vt_probe::{Options, RunInfo, Snapshot, iso_timestamp, now_unix};
 
 pub type Opener = Box<dyn FnOnce() -> Result<Box<dyn Transport>, String> + Send>;
@@ -75,7 +74,8 @@ pub struct Outcome {
 
 pub enum Command {
     Read,
-    Write(Box<Plan>),
+    /// A plan the page confirmed, and what the guard may let through for it.
+    Write(Box<Plan>, WriteGrant),
     Close,
 }
 
@@ -198,7 +198,7 @@ impl Session {
 
     pub fn send(&self, c: Command) -> Result<(), String> {
         let gone = || "The connection has ended. Connect again first.".to_string();
-        if let Command::Read | Command::Write(_) = c {
+        if let Command::Read | Command::Write(..) = c {
             let mut s = lock(&self.shared);
             if s.phase != Phase::Live {
                 return Err(gone());
@@ -274,6 +274,21 @@ fn unsent(e: &DiagError) -> &'static str {
     }
 }
 
+/// What a module's refusal means, and its name for whoever looks it up.
+fn refusal(code: u8) -> String {
+    let why = match code {
+        0x33..=0x37 => "it wants a security unlock, which this tool never sends",
+        0x22 => "it says the conditions are not right for it now",
+        0x7E | 0x7F => "it does not take this in the session it is in",
+        0x31 => "it does not take this value or this block",
+        0x13 => "it expects a message of another length",
+        0x72 => "it could not store the value",
+        0x11 | 0x12 => "it does not know the request",
+        _ => "it gave a reason this tool has no words for",
+    };
+    format!("{why} ({}, {code:02X})", nrc::name(code))
+}
+
 fn plain(e: &DiagError) -> String {
     match e {
         DiagError::Link(LinkError::Io(e)) => format!("The connection was lost: {e}"),
@@ -341,8 +356,8 @@ impl Worker {
                     let outcome = self.read_everything()?;
                     self.finish(outcome);
                 }
-                Ok(Command::Write(plan)) => {
-                    let outcome = self.write(&plan)?;
+                Ok(Command::Write(plan, grant)) => {
+                    let outcome = self.write(&plan, grant)?;
                     self.finish(outcome);
                 }
             }
@@ -701,8 +716,11 @@ impl Worker {
         }
     }
 
-    fn write(&mut self, plan: &Plan) -> Result<Outcome, Fatal> {
-        let outcome = self.write_checked(plan)?;
+    fn write(&mut self, plan: &Plan, grant: WriteGrant) -> Result<Outcome, Fatal> {
+        self.link.grant_writes(Some(grant));
+        let outcome = self.write_checked(plan);
+        self.link.grant_writes(None);
+        let outcome = outcome?;
         if let Err(why) = self.go_to_engine() {
             // The write is settled even if the connection is not.
             self.finish(outcome);
@@ -719,9 +737,6 @@ impl Worker {
                 change: None,
             })
         };
-        if !self.link.transport().simulated() && !plan.proven() {
-            return refused("This write has not been proven on this vehicle.".into());
-        }
         self.say("Checking the vehicle");
         self.go_to_engine()?;
         let vin = match self.soft(obd::vin)? {
@@ -765,19 +780,24 @@ impl Worker {
             }
             None => return refused(format!("The {} did not answer.", plan.module)),
         }
-        if needs_extended_session(&plan.vehicle, plan.request) {
-            self.say("Opening the session a write needs");
-            let why = match self.soft(uds::extended_session)? {
-                Some(Read::Value(())) => None,
-                Some(Read::Negative(n)) => Some(nrc::name(n)),
-                _ => Some("no answer"),
-            };
-            if let Some(why) = why {
-                return refused(format!(
-                    "The {} did not open the session a write needs ({why}).",
-                    plan.module
-                ));
+        self.say("Opening the session a write needs");
+        let why = match identity::twice(&mut self.link, uds::extended_session) {
+            Ok(Read::Value(())) => None,
+            Ok(Read::Negative(n)) => Some(refusal(n)),
+            Ok(Read::NoData | Read::PendingUnresolved) => Some("it did not answer".into()),
+            Err(DiagError::Link(LinkError::Refused { refusal, .. })) => {
+                return refused(format!("The tool held it back: {refusal}."));
             }
+            Err(e) if identity::content_error(&self.link, &e) => {
+                Some("its answer made no sense".into())
+            }
+            Err(e) => return Err(plain(&e)),
+        };
+        if let Some(why) = why {
+            return refused(format!(
+                "The {} did not open the session a write needs: {why}.",
+                plan.module
+            ));
         }
         let mut change = plan.change();
         self.say("Saving the original value");
@@ -792,7 +812,11 @@ impl Worker {
         let answer = uds::write_did(&mut self.link, plan.did, &plan.new_data);
         let said = match &answer {
             Ok(Read::Value(())) => None,
-            Ok(Read::Negative(n)) => Some(format!("The module refused it ({}).", nrc::name(*n))),
+            Ok(Read::Negative(n)) => Some(format!(
+                "The {} refused the write: {}.",
+                plan.module,
+                refusal(*n)
+            )),
             Ok(Read::NoData) => Some("The module did not answer the write.".into()),
             Ok(Read::PendingUnresolved) => {
                 Some("The module asked for more time and then said nothing.".into())

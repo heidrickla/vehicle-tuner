@@ -167,6 +167,15 @@ fn overwrites_another(a: &Spot, all: &[Spot]) -> bool {
 }
 
 /// The VIN is stored in some modules; it is neither a setting nor something to show.
+/// ESCL is Ford's electronic steering column lock.
+fn steering_lock(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.contains("steering column lock")
+        || name
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|w| w == "escl")
+}
+
 fn holds_vin(f: &Field) -> bool {
     f.name
         .as_deref()
@@ -193,6 +202,9 @@ fn fixed_reason(f: &Field, digits: &str, chosen: &[String]) -> Option<String> {
             }) =>
             {
                 "Forum reports say this can be written only once."
+            }
+            None if f.name.as_deref().is_some_and(steering_lock) => {
+                "This belongs to the steering column lock, so the tool does not change it."
             }
             None => return None,
         }
@@ -680,6 +692,8 @@ fn base(spot: &Spot, m: &Merged, title: &str) -> Setting {
         changed: false,
         featured: None,
         writable: false,
+        open: false,
+        untried: false,
         reason: spot.fixed.clone(),
         note: spot
             .field
@@ -787,6 +801,8 @@ fn curated(
         changed: false,
         featured: None,
         writable: false,
+        open: false,
+        untried: false,
         reason: e.at.iter().find_map(|(a, n)| {
             spots
                 .iter()
@@ -1204,6 +1220,19 @@ fn category(title: &str, module: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_steering_column_lock_is_known_by_its_names() {
+        for name in [
+            "ESCL Enable Cfg",
+            "ESCL Factory Lock Cfg",
+            "Slave Exists SCL (Steering Column Lock) Cfg",
+        ] {
+            assert!(steering_lock(name), "{name}");
+        }
+        assert!(!steering_lock("Collapsible Steering Column Present"));
+        assert!(!steering_lock("Descloud"));
+    }
 
     #[test]
     fn names_read_as_words() {

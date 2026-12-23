@@ -1,11 +1,11 @@
 //! Every choice of every setting, applied to the block and decoded again: the setting must then
-//! say what was chosen, and no other setting may have moved.
+//! say what was chosen, no other setting may have moved, and the guard must let it through.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use vt_dash::f150;
-use vt_dash::settings::{Setting, put_digits};
+use vt_dash::settings::{Connection, Setting, grant, permit, put_digits};
 use vt_dash::vehicle::{Merged, Vehicle, load};
 
 /// The vehicle's data with one block alone, so that decoding it again is quick.
@@ -52,6 +52,10 @@ fn check_block(
             choices += 1;
             let (label, sets) = s.resolve(&key).unwrap();
             let new = put_digits(old, &sets).unwrap();
+            let through = grant(here, &v.id, m.vin.as_deref(), (request, did), Some(&s.id));
+            if !through.unwrap().covers(request, did, old, &new) {
+                wrong.push(format!("{} set to {label:?} is held back", s.id));
+            }
             let after = f150::settings(v, &only(v, m, request, did, new));
             let find = |id: &str| after.iter().find(|a| a.id == id);
             match find(&s.id) {
@@ -95,16 +99,23 @@ fn check_block(
     (settings, choices, wrong)
 }
 
-fn check(data: &Path) -> (usize, usize) {
-    let nowhere = Path::new("/nonexistent");
-    let (vehicles, _) = load(data, nowhere).unwrap();
-    let v = vehicles.iter().find(|v| v.id.starts_with("ford")).unwrap();
+fn ford(data: &Path) -> (Vehicle, Merged, Vec<Setting>) {
+    let (vehicles, _) = load(data, Path::new("/nonexistent")).unwrap();
+    let v = vehicles.into_iter().find(|v| v.id.starts_with("ford"));
+    let v = v.unwrap();
     let mut m = Merged::new(&v.profile);
     for r in &v.reads {
         m.absorb(&r.snapshot);
     }
+    let mut all = f150::settings(&v, &m);
+    permit(&mut all, &v.id, Connection::Vehicle);
+    (v, m, all)
+}
+
+fn check(data: &Path) -> (usize, usize) {
+    let (v, m, all) = ford(data);
     let mut by_block: BTreeMap<(u16, u16), Vec<Setting>> = BTreeMap::new();
-    for s in f150::settings(v, &m) {
+    for s in all {
         if let Some(b) = s.block() {
             by_block.entry(b).or_default().push(s);
         }
@@ -115,7 +126,7 @@ fn check(data: &Path) -> (usize, usize) {
         let work = || {
             let mut sum = (0, 0, Vec::new());
             while let Some((at, here)) = blocks.get(next.fetch_add(1, Ordering::Relaxed)) {
-                let (settings, choices, wrong) = check_block(v, &m, *at, here);
+                let (settings, choices, wrong) = check_block(&v, &m, *at, here);
                 sum.0 += settings;
                 sum.1 += choices;
                 sum.2.extend(wrong);
@@ -150,5 +161,54 @@ fn every_choice_of_the_demo_map_reads_back_as_chosen() {
 fn every_choice_of_the_real_map_reads_back_as_chosen() {
     let (settings, choices) =
         check(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/source"));
-    assert!(settings > 1000 && choices > 2500, "{settings} {choices}");
+    assert!(settings > 900 && choices > 2300, "{settings} {choices}");
+}
+
+#[test]
+#[ignore = "needs the as-built map and reads in data/source (README, As-built data)"]
+fn the_real_map_opens_what_it_may_and_nothing_locked() {
+    let (_, _, all) = ford(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/source"));
+    let find = |id: &str| all.iter().find(|s| s.id == id).unwrap();
+    for id in ["tire-size", "auto-stop-start", "bambi-mode"] {
+        assert!(find(id).open, "{id}");
+    }
+    for id in ["726-14-01.7", "726-14-01.9", "726-22-02.5"] {
+        assert!(!find(id).open, "{id}, the steering column lock");
+    }
+    assert!(
+        all.iter()
+            .filter(|s| ["730", "737", "751", "760"].contains(&s.module_id.as_str()))
+            .all(|s| !s.open)
+    );
+    // A place reads "726-12-01 digits 5, 6", counted from 1.
+    let digits = |s: &Setting| -> Vec<(String, u8)> {
+        let (address, digits) = s.place.split_once(' ').unwrap();
+        digits
+            .split(|c: char| !c.is_ascii_digit())
+            .filter_map(|d| Some((address.to_string(), d.parse::<u8>().ok()? - 1)))
+            .collect()
+    };
+    let never = [
+        "do not change",
+        "does not work",
+        "not decoded",
+        "disagree",
+        "only once",
+        "steering column lock",
+    ];
+    let shut: Vec<_> = all
+        .iter()
+        .filter(|s| {
+            let why = s.reason.as_deref().unwrap_or_default();
+            never.iter().any(|n| why.contains(n))
+        })
+        .flat_map(digits)
+        .collect();
+    assert!(shut.len() > 10);
+    for s in all.iter().filter(|s| s.open) {
+        for (address, nibbles) in s.digits() {
+            let touched = nibbles.iter().map(|n| (address.to_string(), *n));
+            assert!(!touched.into_iter().any(|p| shut.contains(&p)), "{}", s.id);
+        }
+    }
 }

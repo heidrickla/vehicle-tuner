@@ -1,6 +1,6 @@
 # Diagnostic core
 
-The core: the adapter link, the command and diagnostic layers, the first-read probe and the replay simulator. Every line sent to the adapter passes one guard. The guard admits reads, and as-built writes only to a simulated vehicle or where a write has been proven on the real one: so far one block of the F-150's body computer.
+The core: the adapter link, the command and diagnostic layers, the first-read probe and the replay simulator. Every line sent to the adapter passes one guard. The guard admits reads, and as-built writes to the F-150 that change nothing but the digits it was granted.
 
 ## Crates
 
@@ -93,13 +93,17 @@ As-built writes have a door of their own, `approve_write`, reached only through 
 |---|---|
 | it is 0x2E on DE00 to DEFF with at least one data byte | refused by service or DID |
 | the header (ATSH) was delivered since the last reset, so the module it goes to is known | `NoHeader` |
-| the transport is a simulated vehicle, or `PROVEN_WRITES` lists that module and DID | `Unproven` |
+| its module is not one of `LOCKED_MODULES`: 730 steering, 737 and 751 airbags, 760 brakes | `LockedModule` |
+| a `WriteGrant` opens part of that module | `NotOpen` |
+| the vehicle last answered OBD 09 02 on this link with the grant's VIN | `OtherVehicle` |
+| the block was read on this link, from this module, since the last write | `NotRead` |
+| it differs from what was read in open digits only, and in nothing of its length | `OutsideGrant` |
 | it is at most 511 bytes, whose hex and carriage return fit the adapter's 1024-character command buffer | `TooLong` |
 | it fits one frame (7 bytes), or STCSEGT1 was delivered since the last reset | `NoSegmentation` |
 
-An entry in `PROVEN_WRITES` names the vehicle, the module, the DID, the bytes of the block that were changed, whether the module wants its extended session for it, and the evidence: a write made on that vehicle with the owner's yes for that write, and read back. The guard admits the block; the dashboard offers only settings that lie wholly in those bytes and sends a real vehicle nothing that changes another byte. The one entry is the F-150's headlight delays ([dashboard.md](dashboard.md#the-first-write-to-a-real-vehicle)).
+A `WriteGrant` names the vehicle's VIN and the digits of its blocks that may change. It exists only for a vehicle of `WRITABLE_VEHICLES`, which is the 2016 F-150, and never opens a locked module. The dashboard makes one for each change from the map's open settings, holding the digits of that one setting, and gives it to the link with `Link::grant_writes` for that write alone; a reset drops it, along with the VIN and the block. The guard takes the VIN and the block from the answers themselves and works out what would change, so it does not rely on what the dashboard believes. The simulated vehicle goes through the same checks.
 
-The same door admits one session request, `10 03` (extended diagnostic session), to a module with an entry that wants it, or on a simulated vehicle. The module leaves the session by itself about 5 seconds after the last request, so nothing is sent to end it. Every other session, and 0x27, stays refused.
+The same door admits one session request, `10 03` (extended diagnostic session), to a module the grant opens, on the vehicle with its VIN. The module leaves the session by itself about 5 seconds after the last request, so nothing is sent to end it. Every other session, and 0x27, stays refused.
 
 Every as-built block makes a write of more than seven bytes, so it goes out as ISO 15765-2 frames: a first frame, the module's flow control, then consecutive frames spaced as the module asks. The adapter does the splitting and the waiting once STCSEGT1 is on (manual rev F, section 8.8; off by default, not among the settings it saves). `Link::request_write` checks that the write may go, sends STCSEGT1, then the whole request on one line. Reads stay within one frame, so segmentation changes nothing for them.
 
@@ -110,7 +114,7 @@ Every as-built block makes a write of more than seven bytes, so it goes out as I
 | FC RX TIMEOUT: no flow control within 75 ms, so the rest was not sent | an adapter error, in step |
 | flow control `32` (no room), or flow control anywhere else | a frame error, in step |
 
-This has run against scripted answers and the simulated vehicle, not against a real adapter.
+The real adapter sent one such write on 2026-12-23 ([dashboard.md](dashboard.md#the-first-write-to-a-real-vehicle)); the rest has run against scripted answers and the simulated vehicle.
 
 The guard's tests cover each refused class. Removing a refusal turns a test red; see the red proof below.
 
@@ -301,3 +305,7 @@ The guard's tests were run against hand-applied mutants in a scratch copy of `vt
 | `(0x2E, _) => Ok(())` added to `check_request` | write_data_by_identifier_is_refused |
 | `(0x10, 2) => Ok(())` added | session_control_is_refused |
 | the ATCAF1 requirement removed | requests_wait_for_auto_formatting |
+| any digit may change once a module is open | only_open_digits_change |
+| the VIN not compared | a_write_needs_a_grant_the_vin_and_a_read_of_its_own |
+| a read of another block accepted | a_write_needs_a_grant_the_vin_and_a_read_of_its_own |
+| the locked modules let through | no_grant_opens_a_locked_module_or_another_vehicle |

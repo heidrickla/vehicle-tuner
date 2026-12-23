@@ -11,7 +11,7 @@
 //! | `queue` | the byte-bounded queue between a stream's reader and its consumer |
 //! | `fake_relay` | an in-process relay for tests |
 //!
-//! Nothing in this crate can write to a real vehicle until a write is proven: see `guard`.
+//! Nothing in this crate writes to a vehicle without a grant that names its VIN: see `guard`.
 
 pub mod elm;
 #[doc(hidden)]
@@ -24,7 +24,7 @@ pub mod replay;
 pub mod transport;
 
 pub use elm::{AdapterIdentity, Exchange, Link, LinkError, Reply, Reset, Target, Timeouts};
-pub use guard::{Approved, PROVEN_WRITES, ProvenWrite, ReadOnlyGuard, Refusal};
+pub use guard::{Approved, ReadOnlyGuard, Refusal, WriteGrant};
 pub use transport::{Address, Transport};
 
 use std::io;

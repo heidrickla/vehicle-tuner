@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::io;
 use std::time::Duration;
-use vt_link::{Approved, Link, Reset, Target, Transport};
+use vt_link::{Approved, Link, Reset, Target, Transport, WriteGrant};
 
 /// Answers like an STN adapter: a banner for a reset, OK for any other command, NO DATA for a
 /// request. Every line it is sent is kept.
@@ -99,7 +99,7 @@ fn only_the_read_allowlist_reaches_the_adapter_of_every_service_and_length() {
 }
 
 #[test]
-fn no_write_reaches_an_adapter_that_is_not_simulated() {
+fn no_write_reaches_the_adapter_without_a_grant() {
     let mut link = ready();
     let before = link.transport().sent.len();
     for sid in 0..=0xFFu8 {
@@ -111,6 +111,24 @@ fn no_write_reaches_an_adapter_that_is_not_simulated() {
                 assert!(link.request_write(&p).is_err(), "{}", hex(&p));
             }
         }
+    }
+    assert_eq!(link.transport().sent.len(), before);
+}
+
+#[test]
+fn a_grant_alone_opens_nothing() {
+    let mut link = ready();
+    let mut grant = WriteGrant::new("ford-f150-2016", "1FTEW1CP4GKF12345").unwrap();
+    for digit in 0..18 {
+        grant.open_digit(0x7E0, 0xDE00, digit);
+    }
+    link.grant_writes(Some(grant));
+    // The adapter answers NO DATA, so neither the VIN nor the block is known.
+    link.request(&[0x09, 0x02]).unwrap();
+    link.request(&[0x22, 0xDE, 0x00]).unwrap();
+    let before = link.transport().sent.len();
+    for p in [&[0x2E, 0xDE, 0x00, 0x01][..], &[0x10, 0x03]] {
+        assert!(link.request_write(p).is_err());
     }
     assert_eq!(link.transport().sent.len(), before);
 }

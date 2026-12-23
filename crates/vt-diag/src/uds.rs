@@ -1,6 +1,6 @@
 //! UDS reads, 0x22 ReadDataByIdentifier and 0x19 ReadDTCInformation, and the one write, 0x2E
 //! WriteDataByIdentifier, with the extended session some modules want for it. The guard holds both
-//! back from every module they are not proven on.
+//! back until a grant opens a block of the module.
 
 use crate::response::{DiagError, Read, read_with, request, request_write};
 use vt_link::guard::EXTENDED_SESSION;
