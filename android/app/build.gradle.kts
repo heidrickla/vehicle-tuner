@@ -21,8 +21,8 @@ android {
         applicationId = "com.heidrickla.vehicletuner.bridge"
         minSdk = 31
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.2.2"
+        versionCode = 5
+        versionName = "0.2.3"
         buildConfigField("String", "RELAY", relayValue("RELAY"))
         buildConfigField("String", "RELAY_NAME", relayValue("RELAY_NAME"))
         buildConfigField("String", "RELAY_TOKEN", relayValue("RELAY_TOKEN"))

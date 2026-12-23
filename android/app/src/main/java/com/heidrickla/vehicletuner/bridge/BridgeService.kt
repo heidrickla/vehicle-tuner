@@ -49,8 +49,8 @@ class BridgeService : Service() {
                     it.setReferenceCounted(false)
                     wakeLock = it
                 }
-            // Wi-Fi saves power and scans on its own, awake CPU or not, and the link then pauses for seconds.
-            // Android honours this one while the screen is on.
+            // The phone's Wi-Fi can go quiet for seconds with the CPU awake. Not yet shown that this lock
+            // prevents it; Android honours it while the screen is on.
             val wifi = wifiLock ?: getSystemService(WifiManager::class.java)
                 .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "obdbridge:relay").also {
                     it.setReferenceCounted(false)
