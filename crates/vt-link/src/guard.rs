@@ -41,6 +41,8 @@ pub const ADAPTER_COMMANDS: &[&str] = &[
     "STPC",
     // Flow-control pairs.
     "STCFCPC",
+    // Splits a request longer than one frame into ISO 15765-2 frames; only a write is that long.
+    "STCSEGT1",
     // Passive listening: receive-only mode, then monitor.
     "STCMM0",
     "STMA",
@@ -61,8 +63,11 @@ pub const SAVES_TO_ADAPTER: &[&str] = &[
     "STSL",
 ];
 
-/// Largest request sent: one ISO 15765 single frame, so the adapter never segments a request.
+/// Largest request sent other than a write: one ISO 15765 single frame.
 pub const MAX_REQUEST_BYTES: usize = 7;
+
+/// Largest write sent: its hex and carriage return fit the adapter's 1024-character command buffer.
+pub const MAX_WRITE_BYTES: usize = 511;
 
 /// A write that worked, and read back, on a real vehicle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,8 +82,7 @@ pub struct ProvenWrite {
 }
 
 /// The writes the guard lets through to a real vehicle. An entry is added only with the record of
-/// a write and read-back on that vehicle; the frame layer must also learn to send requests over
-/// one frame first (`MAX_REQUEST_BYTES`).
+/// a write and read-back on that vehicle.
 pub const PROVEN_WRITES: &[ProvenWrite] = &[];
 
 /// The as-built blocks, the only identifiers a write may name.
@@ -115,6 +119,7 @@ enum Widen {
     AutoFormatting,
     Silent,
     MonitoringOver,
+    Segmentation,
     /// The adapter sends to this ID (ATSH).
     Header(u16),
 }
@@ -143,7 +148,12 @@ pub enum Refusal {
     AdapterCommand(String),
     /// Hex with an odd digit count: the adapter would read the last digit as a response count.
     OddHex(String),
-    TooLong(usize),
+    TooLong {
+        bytes: usize,
+        limit: usize,
+    },
+    /// A write over one frame before the adapter was told to split it (STCSEGT1).
+    NoSegmentation,
     /// A service not on the read allowlist.
     Service {
         sid: u8,
@@ -177,12 +187,10 @@ impl fmt::Display for Refusal {
             Refusal::SavesToAdapter(c) => write!(f, "{c} saves to the adapter's memory"),
             Refusal::AdapterCommand(c) => write!(f, "adapter command {c} is not on the allowlist"),
             Refusal::OddHex(h) => write!(f, "request {h} has an odd digit count"),
-            Refusal::TooLong(n) => {
-                write!(
-                    f,
-                    "request of {n} bytes is over the {MAX_REQUEST_BYTES}-byte limit"
-                )
+            Refusal::TooLong { bytes, limit } => {
+                write!(f, "request of {bytes} bytes is over the {limit}-byte limit")
             }
+            Refusal::NoSegmentation => write!(f, "write over one frame before STCSEGT1"),
             Refusal::Service { sid, name } => write!(f, "service 0x{sid:02X} ({name}) is refused"),
             Refusal::Form { sid, reason } => write!(f, "service 0x{sid:02X}: {reason}"),
             Refusal::NoAutoFormatting => write!(f, "request before ATCAF1"),
@@ -204,10 +212,14 @@ impl std::error::Error for Refusal {}
 /// it is approved, and widens only when the line that widens it is delivered with no approval
 /// since. So a write that fails leaves the narrower state: after a failed STMA or interrupt the
 /// adapter is taken as maybe monitoring.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ReadOnlyGuard {
+    /// [`PROVEN_WRITES`]; a test puts its own list here.
+    proven: &'static [ProvenWrite],
     auto_formatting: bool,
     silent: bool,
+    /// The adapter splits a request longer than one frame.
+    segmentation: bool,
     /// The adapter may be monitoring: from an STMA's approval to an interrupt's delivery.
     monitoring: bool,
     /// The module the adapter sends to, once an ATSH is delivered.
@@ -215,9 +227,27 @@ pub struct ReadOnlyGuard {
     approvals: u64,
 }
 
+impl Default for ReadOnlyGuard {
+    fn default() -> Self {
+        Self::proving(PROVEN_WRITES)
+    }
+}
+
 impl ReadOnlyGuard {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) fn proving(proven: &'static [ProvenWrite]) -> Self {
+        ReadOnlyGuard {
+            proven,
+            auto_formatting: false,
+            silent: false,
+            segmentation: false,
+            monitoring: false,
+            header: None,
+            approvals: 0,
+        }
     }
 
     pub fn approve(&mut self, line: &str) -> Result<Approved, Refusal> {
@@ -236,13 +266,26 @@ impl ReadOnlyGuard {
         Ok(self.approved(text, bytes, widens))
     }
 
-    /// The one way through for a write: `2E <as-built DID> <data>` to the module the last ATSH
-    /// named, when that write is proven or `simulated` says the transport is a simulated vehicle.
+    /// The one way through for a write: what `check_write` lets by, once the adapter splits a
+    /// write longer than one frame.
     pub(crate) fn approve_write(
         &mut self,
         payload: &[u8],
         simulated: bool,
     ) -> Result<Approved, Refusal> {
+        self.check_write(payload, simulated)?;
+        if payload.len() > MAX_REQUEST_BYTES && !self.segmentation {
+            return Err(Refusal::NoSegmentation);
+        }
+        let text = crate::replay::to_hex(payload);
+        let mut bytes = text.clone().into_bytes();
+        bytes.push(b'\r');
+        Ok(self.approved(text, bytes, None))
+    }
+
+    /// Whether a write may go: `2E <as-built DID> <data>` to the module the last ATSH named, when
+    /// that write is proven or `simulated` says the transport is a simulated vehicle.
+    pub(crate) fn check_write(&self, payload: &[u8], simulated: bool) -> Result<(), Refusal> {
         if self.monitoring {
             return Err(Refusal::Monitoring);
         }
@@ -269,21 +312,17 @@ impl ReadOnlyGuard {
                 reason: "only as-built blocks (DE00 to DEFF) may be written",
             });
         }
-        if !simulated {
-            if !PROVEN_WRITES
-                .iter()
-                .any(|w| (w.request, w.did) == (request, did))
-            {
-                return Err(Refusal::Unproven { request, did });
-            }
-            if payload.len() > MAX_REQUEST_BYTES {
-                return Err(Refusal::TooLong(payload.len()));
-            }
+        if payload.len() > MAX_WRITE_BYTES {
+            return Err(Refusal::TooLong {
+                bytes: payload.len(),
+                limit: MAX_WRITE_BYTES,
+            });
         }
-        let text = crate::replay::to_hex(payload);
-        let mut bytes = text.clone().into_bytes();
-        bytes.push(b'\r');
-        Ok(self.approved(text, bytes, None))
+        let proven = |w: &ProvenWrite| (w.request, w.did) == (request, did);
+        if !simulated && !self.proven.iter().any(proven) {
+            return Err(Refusal::Unproven { request, did });
+        }
+        Ok(())
     }
 
     /// The single space that stops monitoring; the adapter discards it.
@@ -314,6 +353,7 @@ impl ReadOnlyGuard {
             Some(Widen::AutoFormatting) => self.auto_formatting = true,
             Some(Widen::Silent) => self.silent = true,
             Some(Widen::MonitoringOver) => self.monitoring = false,
+            Some(Widen::Segmentation) => self.segmentation = true,
             Some(Widen::Header(id)) => self.header = Some(id),
             None => {}
         }
@@ -347,6 +387,7 @@ impl ReadOnlyGuard {
             "ATZ" | "ATWS" => {
                 self.auto_formatting = false;
                 self.silent = false;
+                self.segmentation = false;
                 self.header = None;
                 None
             }
@@ -356,6 +397,7 @@ impl ReadOnlyGuard {
                 None
             }
             "STCMM0" => Some(Widen::Silent),
+            "STCSEGT1" => Some(Widen::Segmentation),
             "STMA" if !self.silent => return Err(Refusal::NotSilent),
             "STMA" => {
                 self.monitoring = true;
@@ -392,7 +434,10 @@ impl ReadOnlyGuard {
 /// The read allowlist for request bytes: OBD modes 01, 03, 07, 09, 0A and UDS 0x22, 0x19.
 pub fn check_request(bytes: &[u8]) -> Result<(), Refusal> {
     if bytes.len() > MAX_REQUEST_BYTES {
-        return Err(Refusal::TooLong(bytes.len()));
+        return Err(Refusal::TooLong {
+            bytes: bytes.len(),
+            limit: MAX_REQUEST_BYTES,
+        });
     }
     let Some(&sid) = bytes.first() else {
         return Err(Refusal::Empty);
@@ -599,7 +644,7 @@ mod tests {
     #[test]
     fn a_write_needs_a_simulated_vehicle_or_a_proven_entry() {
         assert!(PROVEN_WRITES.is_empty(), "no write is proven yet");
-        let write = [0x2E, 0xDE, 0x0B, 0x01, 0x4B, 0x0A, 0x8F, 0x56];
+        let write = [0x2E, 0xDE, 0x0B, 0x01, 0x4B, 0x0A, 0x8F];
         let mut g = ready();
         assert_eq!(g.approve_write(&write, true), Err(Refusal::NoHeader));
         send(&mut g, "ATSH726");
@@ -614,7 +659,7 @@ mod tests {
             );
         }
         let a = g.approve_write(&write, true).unwrap();
-        assert_eq!(a.as_bytes(), b"2EDE0B014B0A8F56\r");
+        assert_eq!(a.as_bytes(), b"2EDE0B014B0A8F\r");
         // Only as-built blocks and only this service, simulated or not.
         for other in [
             &[0x2E, 0xF1, 0x90, 0x31][..],
@@ -636,6 +681,52 @@ mod tests {
         // An ATSH that never reached the adapter names no module.
         let _undelivered = g.approve("ATSH726").unwrap();
         assert_eq!(g.approve_write(&write, true), Err(Refusal::NoHeader));
+    }
+
+    #[test]
+    fn a_write_over_one_frame_needs_segmentation() {
+        const PROVEN: &[ProvenWrite] = &[ProvenWrite {
+            vehicle: "a",
+            request: 0x726,
+            did: 0xDE0D,
+            evidence: "a test",
+        }];
+        let mut long = vec![0x2E, 0xDE, 0x0D];
+        long.resize(13, 0x11);
+        let mut g = ReadOnlyGuard::proving(PROVEN);
+        send(&mut g, "ATCAF1");
+        send(&mut g, "ATSH726");
+        assert_eq!(g.approve_write(&long, false), Err(Refusal::NoSegmentation));
+        assert!(g.approve_write(&long[..7], false).is_ok());
+        // Told, but never delivered.
+        let _undelivered = g.approve("STCSEGT1").unwrap();
+        assert_eq!(g.approve_write(&long, false), Err(Refusal::NoSegmentation));
+        send(&mut g, "STCSEGT1");
+        assert!(g.approve_write(&long, false).is_ok());
+        // The proof is of one block in one module.
+        let mut other = long.clone();
+        other[2] = 0x0E;
+        assert!(matches!(
+            g.approve_write(&other, false),
+            Err(Refusal::Unproven { did: 0xDE0E, .. })
+        ));
+        // Reads stay within one frame.
+        assert_eq!(
+            refused(&mut g, "22F188F113F18C11"),
+            Refusal::TooLong { bytes: 8, limit: 7 }
+        );
+        long.resize(MAX_WRITE_BYTES, 0);
+        assert!(g.approve_write(&long, false).is_ok());
+        long.push(0);
+        assert!(matches!(
+            g.approve_write(&long, false),
+            Err(Refusal::TooLong { bytes: 512, .. })
+        ));
+        long.truncate(13);
+        for c in ["ATZ", "ATCAF1", "ATSH726"] {
+            send(&mut g, c);
+        }
+        assert_eq!(g.approve_write(&long, false), Err(Refusal::NoSegmentation));
     }
 
     #[test]
@@ -732,7 +823,10 @@ mod tests {
     #[test]
     fn oversize_requests_are_refused() {
         let mut g = ready();
-        assert_eq!(refused(&mut g, "22F188F113F18C11"), Refusal::TooLong(8));
+        assert_eq!(
+            refused(&mut g, "22F188F113F18C11"),
+            Refusal::TooLong { bytes: 8, limit: 7 }
+        );
     }
 
     #[test]
@@ -852,7 +946,8 @@ mod tests {
             "STP31",
             "STP61",
             "STPBR250000",
-            "STCSEGT1",
+            "STCSEGT0",
+            "STCSEGR1",
             "STCMM1",
             "STCMM2",
             "STM",

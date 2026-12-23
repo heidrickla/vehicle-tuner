@@ -122,7 +122,7 @@ Command recipe for one UDS exchange on either bus (all commands are in the vendo
 | Flow control | STCFCPA 747, 4C7 (or 620, 504 and so on) | needed because replies are not request + 8; setting any pair turns off automatic pair generation, so add one per module addressed | [FRPM STCFCPA](https://www.scantool.net/scantool/downloads/682/obdlink_frpm_f.pdf) |
 | Receive filter | ATCRA 4C7 | only that module's reply | [FRPM ATCRA](https://www.scantool.net/scantool/downloads/682/obdlink_frpm_f.pdf) |
 | Timeout | STPTO ms | per-request timeout | [FRPM STPTO](https://www.scantool.net/scantool/downloads/682/obdlink_frpm_f.pdf) |
-| Long writes | ATCAF1 segments ISO 15765 frames; STCSEGT 1 does it for raw CAN | multi-frame 0x2E writes | [FRPM](https://www.scantool.net/scantool/downloads/682/obdlink_frpm_f.pdf) |
+| Long writes | STCSEGT 1 makes the adapter split them, on ISO 15765 presets and on raw CAN | multi-frame 0x2E writes | [FRPM](https://www.scantool.net/scantool/downloads/682/obdlink_frpm_f.pdf) |
 
 Adapter behaviors that matter to a logger:
 

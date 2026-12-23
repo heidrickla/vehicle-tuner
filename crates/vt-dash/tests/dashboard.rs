@@ -330,6 +330,8 @@ fn what_the_module_holds_decides_the_outcome() {
     for (fault, status, says) in [
         (Fault::Refuse, "unchanged", "refused"),
         (Fault::Ignored, "unchanged", "did not keep it"),
+        (Fault::NoFlowControl, "unchanged", "rest of the message"),
+        (Fault::FrameLost, "unchanged", "did not answer the write"),
         (Fault::Garbled, "mismatch", "Restore the original"),
     ] {
         app.fault(fault).unwrap();
@@ -351,6 +353,18 @@ fn what_the_module_holds_decides_the_outcome() {
     assert_eq!(outcome["ok"], true, "{outcome}");
     assert_eq!(back["read_back"], garbled["old_data"], "the whole block");
     assert_eq!(setting(&app, "bambi-mode")["current"], "on");
+}
+
+#[test]
+fn a_write_a_slow_module_stores_late_is_seen() {
+    let dir = Folder::new("slow");
+    let app = app(&dir);
+    connect(&app, FORD);
+    app.fault(Fault::Slow).unwrap();
+    let (outcome, change) = write(&app, "bambi-mode", "off");
+    assert_eq!(outcome["ok"], true, "{outcome}");
+    assert_eq!(change["status"], "verified");
+    assert_eq!(setting(&app, "bambi-mode")["current"], "off");
 }
 
 #[test]
@@ -500,6 +514,25 @@ fn nothing_is_asked_on_a_network_whose_speed_is_not_known() {
             "{l}"
         );
     }
+}
+
+#[test]
+fn a_write_longer_than_a_frame_is_split_and_arrives_whole() {
+    let dir = Folder::new("long");
+    let (v, m, plan) = planned(&dir.0);
+    let (did, new) = (plan.did, plan.new_data.clone());
+    assert!(new.len() + 3 > 7, "longer than a frame");
+    let sim = Arc::new(Mutex::new(SimVehicle::new(&v.profile, &m)));
+    let lines: Arc<Mutex<Vec<String>>> = Arc::default();
+    let behind = SimTransport::new(Arc::clone(&sim), Duration::ZERO);
+    let spy = Spy(behind, Arc::clone(&lines));
+    let (store, outcome) = run(&dir.0, &v, m, plan, Box::new(spy));
+    assert_eq!(store.changes()[0].status, Status::Verified, "{outcome}");
+    assert_eq!(lock(&sim).writes, [(did, new)]);
+    let lines = lock(&lines);
+    let at = lines.iter().position(|l| l.starts_with("2E")).unwrap();
+    assert_eq!(lines[at - 1], "STCSEGT1");
+    assert_eq!(lines.iter().filter(|l| l.starts_with("2E")).count(), 1);
 }
 
 /// The simulated vehicle behind a transport that does not say it is simulated, as a real adapter

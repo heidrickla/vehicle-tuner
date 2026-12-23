@@ -142,6 +142,7 @@ fn is_allowed_command(c: &str) -> bool {
         "STPO",
         "STPC",
         "STCFCPC",
+        "STCSEGT1",
         "STCMM0",
         "STMA",
     ];

@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use vt_diag::profile::Profile;
 use vt_diag::{DiagError, Read, identity, nrc, obd, pids, uds};
+use vt_link::elm::SPLIT_LONG_REQUESTS;
 use vt_link::replay::{from_hex, to_hex};
 use vt_link::{Link, LinkError, Reset, Target, Transport};
 use vt_probe::{Options, RunInfo, Snapshot, iso_timestamp, now_unix};
@@ -247,6 +248,24 @@ struct Worker {
 
 /// An error that ends the session: the adapter or the way to it is gone.
 type Fatal = String;
+
+/// How long a write with no final answer may take to show in the block.
+const LATE_WRITE: Duration = Duration::from_secs(3);
+
+/// Why the link has no answer to a write, with the adapter still in step.
+fn unsent(e: &DiagError) -> &'static str {
+    match e {
+        DiagError::Link(LinkError::Adapter { sent, .. }) if sent == SPLIT_LONG_REQUESTS => {
+            "The adapter cannot send a message this long."
+        }
+        DiagError::Link(LinkError::Adapter { lines, .. })
+            if lines.iter().any(|l| l == "FC RX TIMEOUT") =>
+        {
+            "The module did not let the adapter send the rest of the message."
+        }
+        _ => "The module's answer to the write made no sense.",
+    }
+}
 
 fn plain(e: &DiagError) -> String {
     match e {
@@ -759,9 +778,7 @@ impl Worker {
                 change.detail = format!("The tool held it back: {refusal}.");
                 return self.close_change(change);
             }
-            Err(e) if identity::content_error(&self.link, e) => {
-                Some("The module's answer to the write made no sense.".into())
-            }
+            Err(e) if identity::content_error(&self.link, e) => Some(unsent(e).into()),
             Err(e) => {
                 let why = plain(e);
                 self.lose_track(change, &why);
@@ -769,7 +786,18 @@ impl Worker {
             }
         };
         self.say("Reading it back");
-        match self.read_block(plan.request, plan.did) {
+        // Without a final answer the module may still be storing the write.
+        let open = matches!(answer, Ok(Read::NoData | Read::PendingUnresolved));
+        let give_up = Instant::now() + LATE_WRITE;
+        let mut held = self.read_block(plan.request, plan.did);
+        while open
+            && Instant::now() < give_up
+            && matches!(&held, Ok(h) if h.as_ref().is_none_or(|now| *now == plan.old_data))
+        {
+            std::thread::sleep(LATE_WRITE / 8);
+            held = self.read_block(plan.request, plan.did);
+        }
+        match held {
             Ok(Some(now)) => self.judge(&mut change, &now, said.as_deref()),
             Ok(None) => {
                 change.status = Status::Unknown;

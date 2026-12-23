@@ -9,6 +9,9 @@ use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use vt_diag::profile::Profile;
+use vt_link::elm::parse_frame;
+use vt_link::guard::MAX_REQUEST_BYTES;
+use vt_link::isotp::reassemble;
 use vt_link::replay::{from_hex, to_hex};
 use vt_link::{Approved, Transport};
 
@@ -27,6 +30,12 @@ pub enum Fault {
     Ignored,
     /// The module says yes and stores something else.
     Garbled,
+    /// The module does not answer the first frame of a long write.
+    NoFlowControl,
+    /// The module misses one frame of a long write, so it drops the message and says nothing.
+    FrameLost,
+    /// The module asks for more time, says nothing more, and stores the write a little later.
+    Slow,
     /// The connection drops before the module takes the write.
     DropBefore,
     /// The connection drops after the module took the write, before it could say so.
@@ -54,9 +63,14 @@ pub struct SimVehicle {
     buses: Vec<(String, u8, u32)>,
     pub fault: Fault,
     started: Instant,
+    /// A write a slow module has not stored yet.
+    late: Option<(Instant, u16, u16, Vec<u8>)>,
     /// Every write it took, for tests.
     pub writes: Vec<(u16, Vec<u8>)>,
 }
+
+/// How long a slow module takes to store a write.
+const SLOW: Duration = Duration::from_millis(700);
 
 /// The PIDs a vehicle with no saved PID list is given.
 const DEFAULT_PIDS: &[u8] = &[
@@ -132,6 +146,7 @@ impl SimVehicle {
                 .collect(),
             fault: Fault::None,
             started: Instant::now(),
+            late: None,
             writes: Vec::new(),
         }
     }
@@ -194,6 +209,12 @@ impl SimVehicle {
         if self.fault == Fault::IgnitionOff && matches!(r[0], 0x01 | 0x09) {
             return None;
         }
+        if self.late.as_ref().is_some_and(|l| l.0.elapsed() >= SLOW)
+            && let Some((_, module, did, data)) = self.late.take()
+            && let Some(m) = self.modules.get_mut(&module)
+        {
+            m.blocks.insert(did, data);
+        }
         let (vin, pids) = (self.vin.clone(), self.pids.clone());
         let module = self.modules.get_mut(&request).filter(|m| m.bus == bus)?;
         let refuse = |nrc: u8| Some(vec![0x7F, r[0], nrc]);
@@ -253,6 +274,11 @@ impl SimVehicle {
                     return refuse(0x13);
                 }
                 match self.fault {
+                    Fault::Slow => {
+                        self.late = Some((Instant::now(), request, did, data.to_vec()));
+                        self.writes.push((did, data.to_vec()));
+                        return refuse(0x78);
+                    }
                     Fault::Ignored => {}
                     Fault::Garbled => {
                         *block = data.to_vec();
@@ -315,6 +341,11 @@ pub struct SimTransport {
     preset: u8,
     baud: u32,
     monitoring: bool,
+    /// The adapter splits a request longer than one frame.
+    segmentation: bool,
+    /// The IDs it takes in (ATCRA), and the pair it takes flow control on (STCFCPA).
+    filter: String,
+    pair: String,
     lost: bool,
     /// How long a vehicle request takes, so the page shows its progress as it would.
     pace: Duration,
@@ -329,6 +360,9 @@ impl SimTransport {
             preset: 0,
             baud: 0,
             monitoring: false,
+            segmentation: false,
+            filter: String::new(),
+            pair: String::new(),
             lost: false,
             pace,
         }
@@ -345,7 +379,14 @@ impl SimTransport {
     fn command(&mut self, c: &str, v: &SimVehicle) -> Vec<String> {
         let one = |s: &str| vec![s.to_string()];
         match c {
-            "ATZ" | "ATWS" => one("ELM327 v1.4b"),
+            "ATZ" | "ATWS" => {
+                self.segmentation = false;
+                one("ELM327 v1.4b")
+            }
+            "STCSEGT1" => {
+                self.segmentation = true;
+                one("OK")
+            }
             "ATI" => one("ELM327 v1.4b"),
             "STI" => one("STN1151 v4.2.1"),
             "STDI" => one("Simulated adapter"),
@@ -355,14 +396,56 @@ impl SimTransport {
             _ => {
                 if let Some(id) = c.strip_prefix("ATSH") {
                     self.header = u16::from_str_radix(id, 16).unwrap_or(0);
+                } else if let Some(id) = c.strip_prefix("ATCRA") {
+                    self.filter = id.into();
+                } else if let Some(pair) = c.strip_prefix("STCFCPA") {
+                    self.pair = pair.into();
                 } else if let Some(b) = c.strip_prefix("STPBR") {
                     self.baud = b.parse().unwrap_or(0);
-                } else if let Some(p) = c.strip_prefix("STP") {
+                } else if let Some(p) = c.strip_prefix("STP")
+                    && p.bytes().all(|b| b.is_ascii_digit())
+                {
+                    // Selecting a protocol clears the filters.
+                    self.filter.clear();
+                    self.pair.clear();
                     self.preset = p.parse().unwrap_or(self.preset);
                 }
                 one("OK")
             }
         }
+    }
+
+    /// Sends a request longer than one frame as frames. Ok holds what the module put together
+    /// from them (None if it dropped the message) and Err what the adapter prints instead.
+    fn split(
+        &self,
+        v: &SimVehicle,
+        bus: Option<&str>,
+        request: &[u8],
+    ) -> Result<Option<Vec<u8>>, &'static str> {
+        if !self.segmentation {
+            return Err("CAN ERROR");
+        }
+        // The module's flow control has to get past the filter and name the pair in use.
+        let there = v.modules.get(&self.header).is_some_and(|m| {
+            Some(m.bus.as_str()) == bus
+                && self.filter == format!("{:03X}", m.response)
+                && self.pair == format!("{:03X},{:03X}", self.header, m.response)
+        });
+        if !there || v.fault == Fault::NoFlowControl {
+            return Err("FC RX TIMEOUT");
+        }
+        let mut sent: Vec<_> = frames(self.header, request)
+            .iter()
+            .filter_map(|l| parse_frame(l))
+            .collect();
+        if v.fault == Fault::FrameLost {
+            sent.remove(1);
+        }
+        Ok(reassemble(&sent)
+            .ok()
+            .and_then(|mut m| m.pop())
+            .map(|m| m.data))
     }
 
     fn gone() -> io::Error {
@@ -407,7 +490,7 @@ impl Transport for SimTransport {
             return Ok(());
         }
         std::thread::sleep(self.pace);
-        let Some(request) = from_hex(text).filter(|r| !r.is_empty()) else {
+        let Some(mut request) = from_hex(text).filter(|r| !r.is_empty()) else {
             self.say(&["?".into()]);
             return Ok(());
         };
@@ -417,6 +500,26 @@ impl Transport for SimTransport {
             return Ok(());
         }
         let header = self.header;
+        let mut lines = Vec::new();
+        if request.len() > MAX_REQUEST_BYTES {
+            let whole = match self.split(&v, on_bus.as_deref(), &request) {
+                Ok(whole) => whole,
+                Err(line) => {
+                    self.say(&[line.into()]);
+                    return Ok(());
+                }
+            };
+            // Not documented for the real adapter; shown here because the link has to cope with it.
+            if let Some(m) = v.modules.get(&header) {
+                lines.push(format!("{:03X}300000", m.response));
+            }
+            let Some(whole) = whole else {
+                lines.push("NO DATA".into());
+                self.say(&lines);
+                return Ok(());
+            };
+            request = whole;
+        }
         let answer = on_bus.and_then(|bus| {
             let data = v.answer(header, &bus, &request)?;
             Some(frames(v.modules.get(&header)?.response, &data))
@@ -425,7 +528,8 @@ impl Transport for SimTransport {
             self.lost = true;
             return Ok(());
         }
-        self.say(&answer.unwrap_or_else(|| vec!["NO DATA".into()]));
+        lines.extend(answer.unwrap_or_else(|| vec!["NO DATA".into()]));
+        self.say(&lines);
         Ok(())
     }
 

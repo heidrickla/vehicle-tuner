@@ -55,7 +55,7 @@ A field stays read-only when the map marks it do not change, says it does not wo
 | the block is read again | it no longer holds what the page showed |
 | the block is saved to `backups/` and the change to `changes.jsonl`, on the disk | either fails |
 | the block is written (0x2E) | the guard ([core.md](core.md#read-only-guard)): on a real vehicle, anything not in `PROVEN_WRITES` |
-| the block is read back, and what it holds decides the outcome | |
+| the block is read back, and what it holds decides the outcome; after a write with no final answer it is read for up to 3 seconds, as the module may still be storing it | |
 
 | Outcome | Meaning | Restore |
 |---|---|---|
@@ -64,8 +64,28 @@ A field stays read-only when the map marks it do not change, says it does not wo
 | holds something else | neither value | puts back the whole saved block; refused once the block has changed again |
 | not known | the connection went during the write, or the block could not be read back | settled the next time the block is read: at the next connection, or before the next write to it |
 
-No write has been tried on a real vehicle. A first one needs the owner's yes for that write, sending of requests longer than one frame (the link does not do it yet), and an entry in `PROVEN_WRITES` (`crates/vt-link/src/guard.rs`) in a build made for the trial. The entry is landed only with the record of the write and its read-back.
+No write has been tried on a real vehicle.
+
+## The first write to a real vehicle
+
+It needs the owner's yes for that one write. Planned: the F-150's Headlight off delay to 30 seconds, block DE0D of the BCM (726). It sets keys 1 to 4 from 20 to 30 seconds and no key from 10 to 30, bytes `0001000002141414140A` to `00010000021E1E1E1E1E`.
+
+| Step | |
+|---|---|
+| 1 | In a worktree that is not landed, put `ProvenWrite { vehicle: "ford-f150-2016", request: 0x726, did: 0xDE0D, evidence: "trial" }` in `PROVEN_WRITES` (`crates/vt-link/src/guard.rs`) and build `vt-dash`. Two tests then fail, as they should: they hold that nothing is proven |
+| 2 | Truck parked, ignition on, adapter connected. Connect, then Read everything, so the plan starts from what the truck holds now |
+| 3 | Change Headlight off delay to 30. The same block also holds the electric charge port and steering column lock (ESCL) settings, which this build unlocks too: leave them alone |
+| 4 | The page reads the block back and says what it holds. Then look at the lamps: the delay should be 30 seconds |
+| 5 | Restore the original from Changes, which is a second write, or keep it, as the owner chose |
+
+| If | Then |
+|---|---|
+| the module refuses it | nothing changed. The code says why: `securityAccessDenied` (33) that it wants a key, `serviceNotSupportedInActiveSession` (7F) or `conditionsNotCorrect` (22) that it may want another session. The guard sends neither; stop there |
+| the adapter could not send the rest of the message, or the module did not answer | the read-back says which value it holds |
+| the connection drops | connect again: the block is read and the change settled |
+
+On a 2019 F-150 the BCM asked for no key when FORScan wrote it ([map/protocol.md](map/protocol.md), one tester). Whether this truck's does, and which session it wants, is not known. The entry is landed only with the record of the write and its read-back.
 
 ## The simulated vehicle
 
-Connect, then Use the simulated vehicle. It is a copy of the newest saved read behind a simulated adapter in the same program, driven through the same link, guard and write steps as a real one. Its changes stay in memory. Under Connection it can pretend to be moving, to have the ignition off, to refuse a write, to ignore or garble it, to drop the connection before or after it, or to have been changed by someone else. `crates/vt-dash/tests/dashboard.rs` runs each of these.
+Connect, then Use the simulated vehicle. It is a copy of the newest saved read behind a simulated adapter in the same program, driven through the same link, guard and write steps as a real one. Its changes stay in memory. Under Connection it can pretend to be moving, to have the ignition off, to refuse a write, to ignore or garble it, not to let a long one through, to lose a frame of it, to store it late, to drop the connection before or after it, or to have been changed by someone else. `crates/vt-dash/tests/dashboard.rs` runs each of these.

@@ -10,7 +10,7 @@
 //! Every read keeps at most `BYTES_KEPT` of what comes and counts the rest; an answer longer than
 //! that is not parsed, and puts the link out of step the same way.
 
-use crate::guard::{Approved, ReadOnlyGuard, Refusal};
+use crate::guard::{Approved, MAX_REQUEST_BYTES, ReadOnlyGuard, Refusal};
 use crate::isotp::{self, Frame, FrameError, Message};
 use crate::replay::to_hex;
 use crate::transport::Transport;
@@ -37,6 +37,9 @@ pub const ERROR_LINES: &[&str] = &[
     "UART RX OVERFLOW",
     "UNABLE TO CONNECT",
 ];
+
+/// Tells the adapter to split a request longer than one frame, which it does not by default.
+pub const SPLIT_LONG_REQUESTS: &str = "STCSEGT1";
 
 /// The longest a module's listen keeps its stored lines in the log; the recording keeps all.
 pub const LISTEN_LINES_KEPT: usize = 40;
@@ -352,16 +355,27 @@ impl<T: Transport> Link<T> {
     }
 
     /// Sends an as-built write to the current target. The guard refuses it unless the write is
-    /// proven or the transport is a simulated vehicle.
+    /// proven or the transport is a simulated vehicle. One longer than a frame goes out as a first
+    /// frame, the module's flow control, then consecutive frames; the adapter does that itself
+    /// once told to (STCSEGT1), which it is before each one and only when the write may go.
     pub fn request_write(&mut self, payload: &[u8]) -> Result<Reply, LinkError> {
-        self.vehicle_request(payload, |link, hex| {
-            let simulated = link.transport.simulated();
+        self.target.ok_or(LinkError::NoTarget)?;
+        self.in_step()?;
+        let simulated = self.transport.simulated();
+        let refused = |refusal| LinkError::Refused {
+            line: to_hex(payload),
+            refusal,
+        };
+        if payload.len() > MAX_REQUEST_BYTES {
+            self.guard
+                .check_write(payload, simulated)
+                .map_err(refused)?;
+            self.expect_ok(SPLIT_LONG_REQUESTS)?;
+        }
+        self.vehicle_request(payload, |link, _| {
             link.guard
                 .approve_write(payload, simulated)
-                .map_err(|refusal| LinkError::Refused {
-                    line: hex.to_string(),
-                    refusal,
-                })
+                .map_err(refused)
         })
     }
 
@@ -382,7 +396,8 @@ impl<T: Transport> Link<T> {
             messages: Vec::new(),
             status: String::new(),
         };
-        let result = classify(&hex, u32::from(t.response), &lines);
+        let long = payload.len() > MAX_REQUEST_BYTES;
+        let result = classify(&hex, u32::from(t.response), long, &lines);
         record.status = match &result {
             Ok(Reply::Messages(m)) => {
                 record.messages = m
@@ -779,7 +794,11 @@ pub fn parse_frame(line: &str) -> Option<Frame> {
     Some(Frame { id, data })
 }
 
-fn classify(sent: &str, response: u32, lines: &[String]) -> Result<Reply, LinkError> {
+/// The reply in the lines the adapter printed for one request.
+///
+/// A `long` request makes the module send flow control before its answer. The manual does not say
+/// whether the adapter prints it, so it is passed over there and an error anywhere else.
+fn classify(sent: &str, response: u32, long: bool, lines: &[String]) -> Result<Reply, LinkError> {
     let adapter_error = || LinkError::Adapter {
         sent: sent.to_string(),
         lines: lines.to_vec(),
@@ -799,8 +818,16 @@ fn classify(sent: &str, response: u32, lines: &[String]) -> Result<Reply, LinkEr
             return Err(adapter_error());
         }
     }
+    let flow_control =
+        |f: &Frame| f.id == response && f.data.len() >= 3 && matches!(f.data[0], 0x30 | 0x31);
+    let before = if long {
+        frames.iter().take_while(|f| flow_control(f)).count()
+    } else {
+        0
+    };
+    frames.drain(..before);
     if frames.is_empty() {
-        return if no_data {
+        return if no_data || before > 0 {
             Ok(Reply::NoData)
         } else {
             Err(adapter_error())
@@ -844,6 +871,82 @@ mod tests {
 
     fn ok(cmd: &str) -> String {
         format!("{{\"tx\":\"{cmd}\\r\"}}\n{{\"rx\":\"OK\\r\\r>\"}}\n")
+    }
+
+    /// A write of 13 bytes to a block proven for this test, on a transport that is not simulated:
+    /// what the adapter answers to STCSEGT1 and to the write, and what the link makes of it.
+    fn long_write(split: &str, answer: &str) -> (Result<Reply, LinkError>, Vec<String>) {
+        const PROVEN: &[crate::ProvenWrite] = &[crate::ProvenWrite {
+            vehicle: "a",
+            request: 0x726,
+            did: 0xDE0D,
+            evidence: "a test",
+        }];
+        let mut script = String::new();
+        for c in ["ATCAF1", "ATSH726", "ATCRA72E", "STCFCPC", "STCFCPA726,72E"] {
+            script += &ok(c);
+        }
+        script += &format!("{{\"tx\":\"STCSEGT1\\r\"}}\n{{\"rx\":\"{split}\\r\\r>\"}}\n");
+        script += &format!(
+            "{{\"tx\":\"2EDE0D00112233445566778899\\r\"}}\n{{\"rx\":\"{answer}\\r\\r>\"}}\n"
+        );
+        let mut l = link(&script);
+        l.guard = ReadOnlyGuard::proving(PROVEN);
+        l.expect_ok("ATCAF1").unwrap();
+        l.set_target(Target {
+            request: 0x726,
+            response: 0x72E,
+        })
+        .unwrap();
+        let payload = crate::replay::from_hex("2EDE0D00112233445566778899").unwrap();
+        let r = l.request_write(&payload);
+        assert!(l.out_of_step().is_none());
+        (r, l.log().iter().map(|e| e.sent.clone()).collect())
+    }
+
+    #[test]
+    fn a_long_write_is_split_by_the_adapter_and_its_flow_control_passed_over() {
+        let accepted = |r: Result<Reply, LinkError>| match r {
+            Ok(Reply::Messages(m)) => m.len() == 1 && m[0].data == [0x6E, 0xDE, 0x0D],
+            _ => false,
+        };
+        for answer in [
+            "72E036EDE0D",
+            "72E300000\\r72E036EDE0D",
+            "72E3000000000000000\\r72E036EDE0D",
+            "72E310000\\r72E300000\\r72E036EDE0D",
+        ] {
+            let (r, sent) = long_write("OK", answer);
+            assert!(accepted(r), "{answer}");
+            assert_eq!(
+                sent[sent.len() - 2..],
+                ["STCSEGT1", "2EDE0D00112233445566778899"]
+            );
+        }
+        for answer in ["72E300000", "72E300000\\rNO DATA", "NO DATA"] {
+            assert!(
+                matches!(long_write("OK", answer).0, Ok(Reply::NoData)),
+                "{answer}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_long_write_that_cannot_be_finished_is_an_error_in_step() {
+        for answer in [
+            "FC RX TIMEOUT",
+            // The module has no room for the message.
+            "72E320000",
+            // Flow control after the answer, and from another module.
+            "72E036EDE0D\\r72E300000",
+            "728300000\\r72E036EDE0D",
+        ] {
+            assert!(long_write("OK", answer).0.is_err(), "{answer}");
+        }
+        // An adapter that does not know the command is sent no write.
+        let (r, sent) = long_write("?", "72E036EDE0D");
+        assert!(matches!(r, Err(LinkError::Adapter { sent, .. }) if sent == SPLIT_LONG_REQUESTS));
+        assert_eq!(sent.last().unwrap(), "STCSEGT1");
     }
 
     const INIT: &str = concat!(

@@ -165,7 +165,7 @@ Primary source: [OBDLink Family Reference and Programming Manual, revision F, 20
 | `ATE0`, `ATL0`, `ATS0`/`ATS1`, `ATH1` | Echo off, no line feeds, spaces off or on, headers on. ATH1 plus ATCAF1 is the manual's recommended setting for most applications |
 | `ATCAF1` | CAN auto formatting: PCI byte generated for requests, PCI and padding removed from replies, multi-frame replies print a length line then `0:`, `1:` sequence lines. With ATH1 raw frames print with their IDs (the manual's example shows `7E8 10 14 49 02 ...`) |
 | `ATCAF0` | No PCI generated, all frames printed raw; requests are still padded unless ATV1 |
-| `ATAL` / `ATNL` | Allow long messages (more than 7 bytes) or normal length (default). Needed for multi-byte writes such as `2E DExx` plus several lines |
+| `ATAL` / `ATNL` | Allow long messages (more than 7 bytes) or normal length (default). The limit is on what is received: the manual says it is not enforced for requests, so a long write does not need it |
 | `ATV1` / `ATV0` | Variable or fixed DLC on CAN (default fixed, 8) |
 | `ATD1` | Print the DLC between ID and data (needs ATH1) |
 | `ATAT0/1/2` | Adaptive timing off, normal (default), aggressive |
@@ -232,7 +232,7 @@ Second source for STP 53 plus STPBR: [DashDeck PR 50](https://github.com/jasonPe
 | `ATCS` | Print CAN error counters; transmit count above 255 means bus-off |
 | ISO-TP rules (generic) | First frame PCI 1, consecutive 2, flow control 3; FS 0 continue, 1 wait, 2 overflow; BS 0 means no further flow control; STmin 0x00 to 0x7F is milliseconds, 0xF1 to 0xF9 is 100 to 900 microseconds | [Wikipedia ISO 15765-2](https://en.wikipedia.org/wiki/ISO_15765-2) |
 
-Not documented: how `ATAL`, `STPX` and `STCSEGT` interact for a multi-frame request on an ISO 15765 preset. Test on a bench before the first write.
+A request over 7 bytes on an ISO 15765 preset needs `STCSEGT 1`: the adapter then splits it into frames, inserts the PCI bytes and waits for the module's flow control. `STPX` turns segmentation on for its own message and back afterwards. If no flow control comes, the adapter prints `FC RX TIMEOUT`; the manual gives a filter that blocks it, or a missing `STCFCPA` pair, as the causes. Not documented: whether the flow control frame is printed with ATH1, and what a long request does with segmentation off.
 
 ### Monitoring
 

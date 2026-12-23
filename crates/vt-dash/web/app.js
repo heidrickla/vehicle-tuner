@@ -389,7 +389,7 @@ async function confirmed(q) {
       h("button", { type: "button", className: "primary", onclick: closeDialog }, "Done")));
 }
 
-const FAULTS = { none: "Nothing wrong", moving: "The vehicle is moving", "ignition-off": "The ignition is off", refuse: "The module refuses the write", ignored: "The write is accepted but not kept", garbled: "Something else is stored", "drop-before": "The connection drops before the write", "drop-after": "The connection drops after the write", "changed-elsewhere": "The value changed in the meantime" };
+const FAULTS = { none: "Nothing wrong", moving: "The vehicle is moving", "ignition-off": "The ignition is off", refuse: "The module refuses the write", ignored: "The write is accepted but not kept", garbled: "Something else is stored", "no-flow-control": "The module does not let a long message through", "frame-lost": "Part of the message is lost on the way", slow: "The module is slow to store it", "drop-before": "The connection drops before the write", "drop-after": "The connection drops after the write", "changed-elsewhere": "The value changed in the meantime" };
 
 function connectDialog() {
   const c = S.live.connection;

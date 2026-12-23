@@ -69,7 +69,7 @@ Adapter commands without an argument:
 | Purpose | Commands |
 |---|---|
 | reset and echo | ATZ, ATWS, ATE0, ATL0, ATS0, ATS1, ATH1 |
-| CAN formatting and flow control | ATCAF1, ATCFC1, STCFCPC |
+| CAN formatting, flow control and segmentation | ATCAF1, ATCFC1, STCFCPC, STCSEGT1 |
 | identification | ATI, STI, STDI, STVR |
 | protocol | STP33, STP53, STPBR125000, STPBR500000, STPBRR, STPR, STPRS, STPO, STPC |
 | monitoring | STCMM0, STMA |
@@ -83,7 +83,7 @@ Adapter commands with an argument:
 | STCFCPA | a pair `hhh,hhh` |
 | STPTO | decimal milliseconds, 1 to 5000 |
 
-State rules: ATZ and ATWS clear auto formatting and receive-only mode. STMA needs STCMM0 first, so the adapter never acknowledges frames while monitoring. While monitoring, every line is refused except the one-space interrupt, and the link lowers the flag when the prompt returns. The guard's state stays on the safe side of what the adapter may have been told: a line that narrows it (ATZ, ATWS, ATCAF0, STMA) narrows it when approved, and a line that widens it (ATCAF1, STCMM0, the interrupt) widens it only when `Link` reports the write delivered (`ReadOnlyGuard::delivered`), and only if no line was approved since. A failed write therefore leaves the narrower state: after a failed STMA or interrupt the adapter is taken as maybe monitoring.
+State rules: ATZ and ATWS clear auto formatting, receive-only mode and segmentation. STMA needs STCMM0 first, so the adapter never acknowledges frames while monitoring. While monitoring, every line is refused except the one-space interrupt, and the link lowers the flag when the prompt returns. The guard's state stays on the safe side of what the adapter may have been told: a line that narrows it (ATZ, ATWS, ATCAF0, STMA) narrows it when approved, and a line that widens it (ATCAF1, STCMM0, STCSEGT1, the interrupt) widens it only when `Link` reports the write delivered (`ReadOnlyGuard::delivered`), and only if no line was approved since. A failed write therefore leaves the narrower state: after a failed STMA or interrupt the adapter is taken as maybe monitoring.
 
 Commands refused because they save to adapter memory (checked against the STN1100 family reference and programming manual, rev F): ATSP, ATPP (all forms), ATSD, STSATI, STSDI, STWBR, STRSTNVM, STSAVCAL, STVCAL, the STBT Bluetooth family and the STSL PowerSave family. ATM1 (memory of the detected protocol) and AT@3 are refused as unlisted. Protocol selection uses STP and STPBR, which do not persist.
 
@@ -94,8 +94,21 @@ As-built writes have a door of their own, `approve_write`, reached only through 
 | it is 0x2E on DE00 to DEFF with at least one data byte | refused by service or DID |
 | the header (ATSH) was delivered since the last reset, so the module it goes to is known | `NoHeader` |
 | the transport is a simulated vehicle, or `PROVEN_WRITES` lists that module and DID | `Unproven` |
+| it is at most 511 bytes, whose hex and carriage return fit the adapter's 1024-character command buffer | `TooLong` |
+| it fits one frame (7 bytes), or STCSEGT1 was delivered since the last reset | `NoSegmentation` |
 
-`PROVEN_WRITES` is empty. An entry names the vehicle, the module, the DID and the evidence: a write made on that vehicle with the owner's yes for that write, and read back. A write of more than seven bytes also needs multi-frame sending, which the link does not do on a real adapter yet.
+`PROVEN_WRITES` is empty. An entry names the vehicle, the module, the DID and the evidence: a write made on that vehicle with the owner's yes for that write, and read back.
+
+Every as-built block makes a write of more than seven bytes, so it goes out as ISO 15765-2 frames: a first frame, the module's flow control, then consecutive frames spaced as the module asks. The adapter does the splitting and the waiting once STCSEGT1 is on (manual rev F, section 8.8; off by default, not among the settings it saves). `Link::request_write` checks that the write may go, sends STCSEGT1, then the whole request on one line. Reads stay within one frame, so segmentation changes nothing for them.
+
+| The adapter then prints | The link's answer |
+|---|---|
+| the module's reply, with or without its flow control (`30` continue, `31` wait) before it; the manual does not say which | the reply |
+| flow control alone, or NO DATA | `NoData` |
+| FC RX TIMEOUT: no flow control within 75 ms, so the rest was not sent | an adapter error, in step |
+| flow control `32` (no room), or flow control anywhere else | a frame error, in step |
+
+This has run against scripted answers and the simulated vehicle, not against a real adapter.
 
 The guard's tests cover each refused class. Removing a refusal turns a test red; see the red proof below.
 
