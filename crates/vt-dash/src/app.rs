@@ -1,6 +1,6 @@
 //! What the pages show and what they may ask for, apart from HTTP.
 
-use crate::plan::Plan;
+use crate::plan::{OUTSIDE_PROOF, Plan};
 use crate::session::{Bench, Command, Opener, ReadInfo, Session, Shared, lock};
 use crate::settings::{Connection, NOT_PROVEN, Setting, permit};
 use crate::sim::{Fault, SimTransport, SimVehicle};
@@ -14,7 +14,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use vt_diag::pids;
-use vt_link::{Address, PROVEN_WRITES, Transport};
+use vt_link::guard::proven_write;
+use vt_link::{Address, Transport};
 use vt_probe::{Options, compact_timestamp, iso_timestamp, now_unix};
 
 pub struct Config {
@@ -535,10 +536,7 @@ impl App {
             Connection::None => return Err("Connect first.".into()),
             Connection::Simulated => {}
             Connection::Vehicle => {
-                if !PROVEN_WRITES
-                    .iter()
-                    .any(|w| (w.vehicle, w.request, w.did) == (id, c.request, c.did))
-                {
+                if proven_write(id, c.request, c.did).is_none() {
                     return Err(NOT_PROVEN.into());
                 }
             }
@@ -546,6 +544,9 @@ impl App {
         let merged = lock(&side.merged).clone();
         let (plan_id, at) = self.stamp();
         let plan = Plan::restore(plan_id, at, id, &c, &merged)?;
+        if connection == Connection::Vehicle && !plan.proven() {
+            return Err(OUTSIDE_PROOF.into());
+        }
         Ok(self.keep(plan, connection == Connection::Simulated))
     }
 

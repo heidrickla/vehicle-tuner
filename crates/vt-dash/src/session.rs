@@ -3,8 +3,9 @@
 //! state the web layer shows.
 //!
 //! A write checks that the vehicle is the right one, that it stands still and that the block still
-//! holds what the page showed, saves the block, records the write, sends it, and reads the block
-//! back. What the module holds afterwards decides the outcome, not what it answered.
+//! holds what the page showed, opens the module's extended session where it wants one, saves the
+//! block, records the write, sends it, and reads the block back. What the module holds afterwards
+//! decides the outcome, not what it answered.
 
 use crate::plan::Plan;
 use crate::sim::SimVehicle;
@@ -19,6 +20,7 @@ use std::time::{Duration, Instant};
 use vt_diag::profile::Profile;
 use vt_diag::{DiagError, Read, identity, nrc, obd, pids, uds};
 use vt_link::elm::SPLIT_LONG_REQUESTS;
+use vt_link::guard::needs_extended_session;
 use vt_link::isotp::FrameError;
 use vt_link::replay::{from_hex, to_hex};
 use vt_link::{Link, LinkError, Reset, Target, Transport};
@@ -717,6 +719,9 @@ impl Worker {
                 change: None,
             })
         };
+        if !self.link.transport().simulated() && !plan.proven() {
+            return refused("This write has not been proven on this vehicle.".into());
+        }
         self.say("Checking the vehicle");
         self.go_to_engine()?;
         let vin = match self.soft(obd::vin)? {
@@ -759,6 +764,20 @@ impl Worker {
                 );
             }
             None => return refused(format!("The {} did not answer.", plan.module)),
+        }
+        if needs_extended_session(&plan.vehicle, plan.request) {
+            self.say("Opening the session a write needs");
+            let why = match self.soft(uds::extended_session)? {
+                Some(Read::Value(())) => None,
+                Some(Read::Negative(n)) => Some(nrc::name(n)),
+                _ => Some("no answer"),
+            };
+            if let Some(why) = why {
+                return refused(format!(
+                    "The {} did not open the session a write needs ({why}).",
+                    plan.module
+                ));
+            }
         }
         let mut change = plan.change();
         self.say("Saving the original value");

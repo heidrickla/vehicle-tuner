@@ -30,7 +30,7 @@ interface BridgeHost {
     /** Runs block on the owner thread, after everything posted before it. */
     fun post(block: () -> Unit)
 
-    /** On the owner thread. */
+    /** Keeps the CPU awake and Wi-Fi at low latency, or lets both go. On the owner thread. */
     fun wakeLock(hold: Boolean)
 
     /** On the owner thread: the service leaves the foreground and stops, unless a later start has arrived. */

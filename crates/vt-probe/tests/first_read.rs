@@ -257,6 +257,85 @@ fn a_dropped_link_stops_the_probe_with_a_partial_snapshot() {
     assert!(!snap.exchanges.is_empty());
 }
 
+/// The fixture with the adapter going quiet on `line`, the first after `mark`, then `after`, then
+/// the rest from `mark` on.
+fn quiet_at(mark: &str, line: &str, after: &str) -> String {
+    let text = std::fs::read_to_string(fixture("first-read.replay.jsonl")).unwrap();
+    let at = text.find(mark).unwrap();
+    let (head, rest) = text.split_at(at);
+    format!("{head}{{\"tx\":\"{line}\\r\"}}\n{after}{rest}")
+}
+
+/// The lines of the fixture from one mark up to another.
+fn part(from: &str, to: &str) -> String {
+    let text = std::fs::read_to_string(fixture("first-read.replay.jsonl")).unwrap();
+    let a = text.find(from).unwrap();
+    text[a..a + text[a..].find(to).unwrap()].to_string()
+}
+
+fn impatient(text: &str) -> (Snapshot, Link<ReplayTransport>) {
+    let mut link = Link::new(ReplayTransport::new(
+        ReplayScript::from_text(text).unwrap(),
+        "quiet",
+    ));
+    let short = Duration::from_millis(30);
+    link.timeouts = vt_link::elm::Timeouts {
+        command: short,
+        reset: short,
+        request: short,
+        quiet: Duration::from_millis(5),
+    };
+    let snap = run(&mut link, &profile(), &options(), info());
+    (snap, link)
+}
+
+#[test]
+fn a_read_carries_on_when_the_adapter_goes_quiet_and_comes_back() {
+    let reset = part("{\"tx\":\"ATZ", "#\n# HS-CAN");
+    let ok = |c: &str| format!("{{\"tx\":\"{c}\\r\"}}\n{{\"rx\":\"OK\\r\\r>\"}}\n");
+    let hs = ok("STP33") + &ok("STPBR500000") + &ok("STPTO300");
+    let ms = ok("STP53") + &ok("STPBR500000") + &ok("STPTO300");
+    let (whole, _) = probe(ReplayTransport::new(script(), "whole"));
+    for (mark, line, bus) in [
+        ("{\"tx\":\"ATSH7A7", "ATSH7A7", &hs),
+        ("{\"tx\":\"ATSH727", "ATSH727", &ms),
+    ] {
+        // One reset goes unanswered first.
+        let after = format!("{{\"tx\":\"ATZ\\r\"}}\n{reset}{bus}");
+        let (snap, link) = impatient(&quiet_at(mark, line, &after));
+        assert_eq!(snap.aborted, None, "{line}");
+        assert!(link.transport().finished(), "{line}");
+        assert_eq!(snap.modules, whole.modules, "{line}");
+        assert_eq!(snap.buses, whole.buses, "{line}");
+    }
+}
+
+#[test]
+fn a_module_cut_off_midway_is_read_again_from_its_start() {
+    let reset = part("{\"tx\":\"ATZ", "#\n# HS-CAN");
+    let ok = |c: &str| format!("{{\"tx\":\"{c}\\r\"}}\n{{\"rx\":\"OK\\r\\r>\"}}\n");
+    let again = reset
+        + &ok("STP33")
+        + &ok("STPBR500000")
+        + &ok("STPTO300")
+        + &part("{\"tx\":\"ATSH7A7", "{\"tx\":\"22F113");
+    let (snap, link) = impatient(&quiet_at("{\"tx\":\"22F113", "22F113", &again));
+    assert_eq!(snap.aborted, None);
+    assert!(link.transport().finished());
+    let (whole, _) = probe(ReplayTransport::new(script(), "whole"));
+    assert_eq!(snap.modules, whole.modules);
+}
+
+#[test]
+fn an_adapter_that_stays_quiet_ends_the_read() {
+    let resets = "{\"tx\":\"ATZ\\r\"}\n".repeat(3);
+    let (snap, link) = impatient(&quiet_at("{\"tx\":\"ATSH7A7", "ATSH7A7", &resets));
+    let why = snap.aborted.as_deref().unwrap();
+    assert!(why.contains("no prompt after \"ATSH7A7\""), "{why}");
+    assert!(!link.transport().finished(), "nothing more was sent");
+    assert!(snap.vin.is_some());
+}
+
 /// Runs the vt-probe binary over the fixture with the fixture profile naming `vin`; returns
 /// the exit code and what it printed.
 fn probe_tool(vin: &str, case: &str) -> (Option<i32>, String) {

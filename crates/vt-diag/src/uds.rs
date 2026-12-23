@@ -1,7 +1,9 @@
 //! UDS reads, 0x22 ReadDataByIdentifier and 0x19 ReadDTCInformation, and the one write, 0x2E
-//! WriteDataByIdentifier, which the guard holds back from every vehicle it is not proven on.
+//! WriteDataByIdentifier, with the extended session some modules want for it. The guard holds both
+//! back from every module they are not proven on.
 
 use crate::response::{DiagError, Read, read_with, request, request_write};
+use vt_link::guard::EXTENDED_SESSION;
 use vt_link::{Link, Transport};
 
 pub const READ_DATA_BY_IDENTIFIER: u8 = 0x22;
@@ -15,6 +17,13 @@ pub fn read_did<T: Transport>(link: &mut Link<T>, did: u16) -> Result<Read<Vec<u
     let payload = [READ_DATA_BY_IDENTIFIER, hi, lo];
     let outcome = request(link, &payload)?;
     read_with(&payload, outcome, 3, |v| Ok(v.to_vec()))
+}
+
+/// Opens the module's extended session. The module ends it by itself, about 5 seconds after the
+/// last request.
+pub fn extended_session<T: Transport>(link: &mut Link<T>) -> Result<Read<()>, DiagError> {
+    let outcome = request_write(link, &EXTENDED_SESSION)?;
+    read_with(&EXTENDED_SESSION, outcome, 2, |_| Ok(()))
 }
 
 /// Writes one DID; `Read::Value(())` is the module's `6E <DID>`, which says it took the data and

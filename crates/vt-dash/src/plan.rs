@@ -6,6 +6,7 @@ use crate::store::{Change, Status};
 use crate::vehicle::Merged;
 use serde::Serialize;
 use std::collections::BTreeSet;
+use vt_link::guard::proven_write;
 use vt_link::replay::{from_hex, to_hex};
 use vt_probe::probe::as_built_lines;
 
@@ -43,7 +44,16 @@ const NEED_CARE: &[(u16, &str)] = &[
     (0x730, "steering"),
 ];
 
+/// Why a restore of a whole block may not go to a real vehicle.
+pub const OUTSIDE_PROOF: &str = "The block now differs in settings this tool has not proven it can write, so it will not put the whole block back. Another tool may have changed them.";
+
 impl Plan {
+    /// Whether a real vehicle may be sent this: the block is proven and only its proven bytes change.
+    pub fn proven(&self) -> bool {
+        proven_write(&self.vehicle, self.request, self.did)
+            .is_some_and(|w| w.covers(&self.old_data, &self.new_data))
+    }
+
     pub fn change_to(
         id: String,
         at: String,

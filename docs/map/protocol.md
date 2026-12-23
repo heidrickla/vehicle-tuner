@@ -66,6 +66,8 @@ Algorithm tables and secrets are described here, not reproduced.
 
 ### Which modules need a key to write as-built (2019 F-150, one tester)
 
+On this truck the BCM (726) took a write of DE0D on 2026-12-23 with no key, in the extended session (`10 03`), and refused it in the default one with NRC 0x7F ([dashboard.md](../dashboard.md#the-first-write-to-a-real-vehicle)). No other module of it has been tried.
+
 | Module | Needs a key for a config write | Notes | Conf |
 |---|---|---|---|
 | IPC 720 | yes, legacy scheme | The one comfort module that gates config | 1 |
@@ -261,7 +263,7 @@ Both links expose the same ELM-style text stream, so the Rust transport layer (d
 |---|---|
 | Exact request FORScan sends for an as-built write, and the session it uses | A read-only scan first; a writes trace is not possible without writing |
 | Whether this truck's pins 3/11 carry 125 or 500 kbps | `STP 53` listen test at both rates |
-| Which modules need a key on a 2016 truck | A guarded `27 01` seed request per module (no key sent) |
+| Which modules besides the BCM need a key on a 2016 truck | A guarded `27 01` seed request per module (no key sent) |
 | Whether the DID value length includes or excludes a checksum | Compare `22 DE00` on a module with a FORScan backup of the same block |
 | The F124 versus F188 meaning on this PCM | Read F111, F113, F124, F188 and Mode 09 PID 04 side by side |
 | Whether the 2016 truck reports an extra block count beyond the sheet's span | Read DE00 upward until NRC 0x31 |

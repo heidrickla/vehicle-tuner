@@ -53,6 +53,7 @@ A field stays read-only when the map marks it do not change, says it does not wo
 | the engine computer names this vehicle | another VIN, or none |
 | its speed reads 0 | a speed, or no answer |
 | the block is read again | it no longer holds what the page showed |
+| the module's extended session is opened, where it is known to want one for a write | it refuses, or does not answer |
 | the block is saved to `backups/` and the change to `changes.jsonl`, on the disk | either fails |
 | the block is written (0x2E) | the guard ([core.md](core.md#read-only-guard)): on a real vehicle, anything not in `PROVEN_WRITES` |
 | the block is read back, and what it holds decides the outcome; after a write with no final answer it is read for up to 3 seconds, as the module may still be storing it | |
@@ -61,31 +62,35 @@ A field stays read-only when the map marks it do not change, says it does not wo
 |---|---|---|
 | written and read back | it holds what was asked | puts back the setting's own digits, leaving the rest of the block as it is; refused once those digits have been changed again |
 | not changed | it still holds the old value: refused, or accepted and not kept | nothing to restore |
-| holds something else | neither value | puts back the whole saved block; refused once the block has changed again |
+| holds something else | neither value | puts back the whole saved block; refused once the block has changed again, and on a real vehicle when that would change a byte not proven there |
 | not known | the connection went during the write, or the block could not be read back | settled the next time the block is read: at the next connection, or before the next write to it |
 
-No write has been tried on a real vehicle. Connecting, live values and a full read were, on the F-150 on 2026-12-23 with the engine idling: 19 modules in 70 seconds. The first full read ended early because the adapter stopped answering, and the next connection failed too; the one after that worked. The engine computer's answer to one identification request came partly with the next one, and both were refused as errors.
+On the F-150 on 2026-12-23, with the engine idling, a full read took 70 seconds for 19 modules. Two others and one connection ended early on pauses of the phone's network ([core.md](core.md#command-layer)); the link now waits longer than those, and a read that still loses the adapter resets it and carries on.
 
 ## The first write to a real vehicle
 
-It needs the owner's yes for that one write. Planned: the F-150's Headlight off delay to 30 seconds, block DE0D of the BCM (726). It sets keys 1 to 4 from 20 to 30 seconds and no key from 10 to 30, bytes `0001000002141414140A` to `00010000021E1E1E1E1E`.
+Made on the F-150 on 2026-12-23, with the owner's yes: Headlight off delay to 30 seconds, block DE0D of the BCM (726), engine idling, 14.4 V.
 
-| Step | |
+| Sent | Answer |
 |---|---|
-| 1 | In a worktree that is not landed, put `ProvenWrite { vehicle: "ford-f150-2016", request: 0x726, did: 0xDE0D, evidence: "trial" }` in `PROVEN_WRITES` (`crates/vt-link/src/guard.rs`) and build `vt-dash`. Two tests then fail, as they should: they hold that nothing is proven |
-| 2 | Truck parked, ignition on, adapter connected. Connect, then Read everything, so the plan starts from what the truck holds now |
-| 3 | Change Headlight off delay to 30. The same block also holds the electric charge port and steering column lock (ESCL) settings, which this build unlocks too: leave them alone |
-| 4 | The page reads the block back and says what it holds. Then look at the lamps: the delay should be 30 seconds |
-| 5 | Restore the original from Changes, which is a second write, or keep it, as the owner chose |
+| the write, in the default session | `7F 2E 7F`, serviceNotSupportedInActiveSession; the block read back unchanged |
+| `10 03` | `50 03 00 32 01 F4` |
+| the write, `0001000002141414140A` to `00010000021E1E1E1E1E` | `7F 2E 78` (wait), then `6E DE 0D` |
+| `22 DE0D`, at once and 7 seconds later | the new bytes, both times |
+
+The BCM asked for no key. A full read afterwards showed no other block changed. The owner kept the 30 seconds, so putting the old value back has only been done on the simulated vehicle; whether the lamps stay on for 30 seconds was not timed.
+
+It unlocks the headlight delay, for all keys together or one at a time: bytes 5 to 9 of the block. The other settings of that block (electric charge port, steering column lock) and every other setting stay locked, on this truck and on the Durango. That another block or module takes a write the same way is likely for this BCM and unknown for the rest.
+
+Another setting is proven the same way: the owner's yes for that write, an entry in a build that is not landed, the write and its read-back, then the entry with its record.
 
 | If | Then |
 |---|---|
-| the module refuses it | nothing changed. The code says why: `securityAccessDenied` (33) that it wants a key, `serviceNotSupportedInActiveSession` (7F) or `conditionsNotCorrect` (22) that it may want another session. The guard sends neither; stop there |
+| the module refuses it | nothing changed. `securityAccessDenied` (33) means it wants a key, which the guard never sends; stop there |
+| the module does not open the session | nothing was written |
 | the adapter could not send the rest of the message, or the module did not answer | the read-back says which value it holds |
 | the connection drops, or the adapter stops answering | connect again: the block is read and the change settled |
 
-On a 2019 F-150 the BCM asked for no key when FORScan wrote it ([map/protocol.md](map/protocol.md), one tester). Whether this truck's does, and which session it wants, is not known and cannot be told without asking it: a seed request (0x27) or the write itself, and the guard refuses the first. Its BCM differs from the factory file in tire size and one-stage unlock among others, so another tool has written to it before, but not how. The entry is landed only with the record of the write and its read-back.
-
 ## The simulated vehicle
 
-Connect, then Use the simulated vehicle. It is a copy of the newest saved read behind a simulated adapter in the same program, driven through the same link, guard and write steps as a real one. Its changes stay in memory. Under Connection it can pretend to be moving, to have the ignition off, to refuse a write, to ignore or garble it, not to let a long one through, to have no room for it, to lose a frame of it or get them out of order, to store or answer it late, not to answer the read-back, to drop the connection before, during or after it, or to have been changed by someone else. `crates/vt-dash/tests/dashboard.rs` runs each of these.
+Connect, then Use the simulated vehicle. It is a copy of the newest saved read behind a simulated adapter in the same program, driven through the same link, guard and write steps as a real one. Its changes stay in memory. Under Connection it can pretend to be moving, to have the ignition off, not to open the session a write needs, to refuse a write, to ignore or garble it, not to let a long one through, to have no room for it, to lose a frame of it or get them out of order, to store or answer it late, not to answer the read-back, to drop the connection before, during or after it, or to have been changed by someone else. `crates/vt-dash/tests/dashboard.rs` runs each of these.

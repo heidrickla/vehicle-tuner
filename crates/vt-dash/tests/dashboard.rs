@@ -559,9 +559,67 @@ fn a_write_longer_than_a_frame_is_split_and_arrives_whole() {
     assert_eq!(lines.iter().filter(|l| l.starts_with("2E")).count(), 1);
 }
 
+#[test]
+fn a_write_the_module_wants_a_session_for_opens_it_first() {
+    let dir = Folder::new("session");
+    let (v, m, plan) = planned(&dir.0);
+    let sim = Arc::new(Mutex::new(SimVehicle::new(&v.profile, &m)));
+    let lines: Arc<Mutex<Vec<String>>> = Arc::default();
+    let behind = SimTransport::new(Arc::clone(&sim), Duration::ZERO);
+    let spy = Spy(behind, Arc::clone(&lines));
+    let (store, outcome) = run(&dir.0, &v, m, plan, Box::new(spy));
+    assert_eq!(store.changes()[0].status, Status::Verified, "{outcome}");
+    let lines = lock(&lines);
+    let sent = |l: &str| lines.iter().filter(|s| *s == l).count();
+    assert_eq!(sent("1003"), 1);
+    let opened = lines.iter().position(|l| l == "1003").unwrap();
+    assert_eq!(lines[opened + 1], "STCSEGT1");
+    assert!(lines[opened + 2].starts_with("2E"));
+}
+
+#[test]
+fn a_session_the_module_does_not_open_means_nothing_is_written() {
+    let dir = Folder::new("no-session");
+    let app = app(&dir);
+    connect(&app, FORD);
+    app.fault(Fault::NoSession).unwrap();
+    let plan = serde_json::to_value(app.plan(FORD, "bambi-mode", "off").unwrap()).unwrap();
+    app.write(plan["id"].as_str().unwrap()).unwrap();
+    let c = until(&app, "the refusal", |c| {
+        !c["outcome"].is_null() && c["job"].is_null()
+    });
+    let text = c["outcome"]["text"].as_str().unwrap();
+    assert!(text.starts_with("Nothing was written."), "{text}");
+    assert!(text.contains("conditionsNotCorrect"), "{text}");
+    assert!(page(&app, FORD)["changes"].as_array().unwrap().is_empty());
+}
+
+/// What the write of 2026-12-23 proved, and nothing else.
+#[test]
+fn on_the_real_truck_only_the_headlight_delays_can_be_changed() {
+    let dir = Folder::new("real");
+    let (vehicles, _) = vt_dash::vehicle::load(&demo(), &dir.0).unwrap();
+    let v = vehicles.into_iter().find(|v| v.id == FORD).unwrap();
+    let mut m = Merged::new(&v.profile);
+    for r in &v.reads {
+        m.absorb(&r.snapshot);
+    }
+    let mut all = vt_dash::f150::settings(&v, &m);
+    permit(&mut all, FORD, Connection::Vehicle);
+    let open: Vec<_> = all.iter().filter(|s| s.writable).collect();
+    assert!(open.iter().any(|s| s.id == "autolamp-delay"));
+    for s in &open {
+        let delay = s.id == "autolamp-delay" || s.title.starts_with("Auto Lamps Delay");
+        assert!(delay && s.block() == Some((0x726, 0xDE0D)), "{}", s.title);
+    }
+    let mut other = vt_dash::f150::settings(&v, &m);
+    permit(&mut other, DODGE, Connection::Vehicle);
+    assert!(other.iter().all(|s| !s.writable));
+}
+
 /// The simulated vehicle behind a transport that does not say it is simulated, as a real adapter
 /// does not.
-struct Undeclared(SimTransport);
+struct Undeclared(Spy);
 
 impl Transport for Undeclared {
     fn write(&mut self, line: &Approved) -> std::io::Result<()> {
@@ -597,16 +655,11 @@ fn planned(state: &Path) -> (Vehicle, Merged, Plan) {
     (v, m, plan.unwrap())
 }
 
-fn run_plan(state: &Path, declared: bool) -> (Arc<Mutex<SimVehicle>>, Arc<Store>) {
+fn run_plan(state: &Path) -> (Arc<Mutex<SimVehicle>>, Arc<Store>) {
     let (v, m, plan) = planned(state);
     let sim = Arc::new(Mutex::new(SimVehicle::new(&v.profile, &m)));
     let behind = SimTransport::new(Arc::clone(&sim), Duration::ZERO);
-    let transport: Box<dyn Transport + Send> = if declared {
-        Box::new(behind)
-    } else {
-        Box::new(Undeclared(behind))
-    };
-    (sim, run(state, &v, m, plan, transport).0)
+    (sim, run(state, &v, m, plan, Box::new(behind)).0)
 }
 
 /// Connects through the transport, sends the plan and waits for its outcome.
@@ -655,7 +708,7 @@ fn run(
 fn a_line_cut_short_by_a_crash_does_not_spoil_the_next() {
     use std::io::Write;
     let dir = Folder::new("torn");
-    let (_, store) = run_plan(&dir.0, true);
+    let (_, store) = run_plan(&dir.0);
     let whole = store.changes();
     drop(store);
     let folder = dir.0.join(FORD);
@@ -678,19 +731,56 @@ fn a_line_cut_short_by_a_crash_does_not_spoil_the_next() {
 }
 
 #[test]
-fn an_unproven_write_never_reaches_an_adapter_that_is_not_simulated() {
+fn an_adapter_that_is_not_simulated_gets_only_the_proven_write() {
     let dir = Folder::new("unproven");
-    let (sim, store) = run_plan(&dir.0, false);
-    assert!(lock(&sim).writes.is_empty());
-    let c = &store.changes()[0];
-    assert_eq!(c.status, Status::Unchanged);
-    assert!(c.detail.contains("held it back"), "{}", c.detail);
+    let (v, m, bambi) = planned(&dir.0);
+    let old = m.block(0x726, 0xDE0D).unwrap().clone();
+    let with = |change: &dyn Fn(&mut Vec<u8>)| {
+        let mut p = bambi.clone();
+        p.did = 0xDE0D;
+        p.old_data = old.clone();
+        p.new_data = old.clone();
+        change(&mut p.new_data);
+        p
+    };
+    let delays = with(&|d| d[5..10].fill(0x0F));
+    // The same block, with a byte nobody has proven beside them.
+    let beside = with(&|d| {
+        d[5..10].fill(0x0F);
+        d[4] ^= 1;
+    });
+    for (name, plan, goes) in [
+        ("bambi", bambi.clone(), false),
+        ("beside", beside, false),
+        ("delays", delays, true),
+    ] {
+        let state = dir.0.join(name);
+        let sim = Arc::new(Mutex::new(SimVehicle::new(&v.profile, &m)));
+        let lines: Arc<Mutex<Vec<String>>> = Arc::default();
+        let behind = SimTransport::new(Arc::clone(&sim), Duration::ZERO);
+        let adapter = Undeclared(Spy(behind, Arc::clone(&lines)));
+        let new = plan.new_data.clone();
+        let (store, outcome) = run(&state, &v, m.clone(), plan, Box::new(adapter));
+        let writes = lock(&lines)
+            .iter()
+            .filter(|l| l.starts_with("2E") || l.starts_with("10"))
+            .count();
+        if goes {
+            assert_eq!(store.changes()[0].status, Status::Verified, "{outcome}");
+            assert_eq!(lock(&sim).writes, [(0xDE0D, new)]);
+            assert_eq!(writes, 2, "the session, then the write");
+        } else {
+            assert!(outcome.contains("not been proven"), "{outcome}");
+            assert!(store.changes().is_empty() && lock(&sim).writes.is_empty());
+            assert_eq!(writes, 0, "{name}");
+        }
+    }
 }
 
 #[test]
 fn the_original_is_on_disk_and_the_record_survives_a_restart() {
     let dir = Folder::new("disk");
-    let (sim, store) = run_plan(&dir.0, true);
+    let (sim, store) = run_plan(&dir.0);
     assert_eq!(lock(&sim).writes.len(), 1);
     let change = store.changes()[0].clone();
     assert_eq!(change.status, Status::Verified);

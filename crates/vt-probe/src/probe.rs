@@ -1,6 +1,9 @@
 //! The first read: identify the adapter, read the VIN and the PCM's supported PIDs, then on each
 //! bus read every module's identification DIDs, as-built blocks from DE00 until a non-positive
 //! answer, and DTCs by status mask FF. Every request passes the link's read-only guard.
+//!
+//! When the adapter goes quiet the probe resets it and carries on at the module it was reading.
+//! It only ever reads, so asking again changes nothing.
 
 use crate::snapshot::{
     Answer, BlockRecord, BusRecord, DtcEntry, DtcsRecord, FORMAT, ListenRecord, ModuleRecord,
@@ -41,7 +44,13 @@ pub struct RunInfo {
     pub recording: Option<String>,
 }
 
-/// A link failure: the adapter's state is unknown, so the probe stops.
+/// How often one read may find the adapter again after it went quiet.
+const REJOINS: u32 = 5;
+
+/// How many resets are tried each time; one waits up to `Timeouts::reset` for the adapter.
+const RESETS: u32 = 3;
+
+/// A link failure: the adapter's state is unknown, so only a reset may follow.
 #[derive(Debug)]
 pub struct Abort(LinkError);
 
@@ -120,32 +129,75 @@ fn probe<T: Transport>(
 ) -> Result<(), Abort> {
     progress("the adapter");
     snap.adapter = Some(link.init(options.reset)?);
+    let mut rejoins = 0;
     for bus in &profile.buses {
-        let record = select_bus(link, bus, options)?;
-        let usable = record.baud.is_some();
-        snap.buses.push(record);
-        if !usable {
-            continue;
-        }
-        link.set_vehicle_timeout(options.vehicle_timeout_ms)?;
-        if profile.obd.bus == bus.id {
-            link.set_target(Target {
-                request: profile.obd.request,
-                response: profile.obd.response,
-            })?;
-            snap.vin = Some(vin_record(soft(identity::read_pcm_vin(link))?));
-            snap.pcm_supported_pids = Some(pids_record(soft(obd::supported_pids(link))?));
-        }
-        for (module, record) in profile.modules.iter().zip(snap.modules.iter_mut()) {
-            let wanted = match &module.bus {
-                Some(b) => *b == bus.id,
-                None => record.found_on.is_none(),
-            };
-            if wanted {
-                progress(&format!("{} on {}", module.label(), bus.name));
-                read_module(link, profile, module, &bus.id, record)?;
+        let mut at = Place::default();
+        while let Err(lost) = read_bus(link, profile, options, snap, bus, &mut at, progress) {
+            rejoins += 1;
+            if rejoins > REJOINS || !matches!(lost.0, LinkError::Timeout { .. }) {
+                return Err(lost);
+            }
+            progress("the adapter again, after it went quiet");
+            if !(0..RESETS).any(|_| link.init(options.reset).is_ok()) {
+                return Err(lost);
+            }
+            if let Some(record) = at.before.take() {
+                snap.modules[at.module] = record;
             }
         }
+    }
+    Ok(())
+}
+
+/// How far the read of one bus got.
+#[derive(Default)]
+struct Place {
+    selected: bool,
+    module: usize,
+    /// The record of the module being read, as it was before.
+    before: Option<ModuleRecord>,
+}
+
+fn read_bus<T: Transport>(
+    link: &mut Link<T>,
+    profile: &Profile,
+    options: &Options,
+    snap: &mut Snapshot,
+    bus: &Bus,
+    at: &mut Place,
+    progress: &mut dyn FnMut(&str),
+) -> Result<(), Abort> {
+    if !at.selected {
+        snap.buses.push(select_bus(link, bus, options)?);
+        at.selected = true;
+    } else if let Some(baud) = snap.buses.last().and_then(|b| b.baud) {
+        link.select_protocol(bus.preset, baud)?;
+    }
+    if snap.buses.last().is_none_or(|b| b.baud.is_none()) {
+        return Ok(());
+    }
+    link.set_vehicle_timeout(options.vehicle_timeout_ms)?;
+    if profile.obd.bus == bus.id && snap.pcm_supported_pids.is_none() {
+        link.set_target(Target {
+            request: profile.obd.request,
+            response: profile.obd.response,
+        })?;
+        snap.vin = Some(vin_record(soft(identity::read_pcm_vin(link))?));
+        snap.pcm_supported_pids = Some(pids_record(soft(obd::supported_pids(link))?));
+    }
+    while let Some(module) = profile.modules.get(at.module) {
+        let record = &mut snap.modules[at.module];
+        let wanted = match &module.bus {
+            Some(b) => *b == bus.id,
+            None => record.found_on.is_none(),
+        };
+        if wanted {
+            progress(&format!("{} on {}", module.label(), bus.name));
+            at.before = Some(record.clone());
+            read_module(link, profile, module, &bus.id, record)?;
+            at.before = None;
+        }
+        at.module += 1;
     }
     Ok(())
 }

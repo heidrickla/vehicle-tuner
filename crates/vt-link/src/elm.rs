@@ -51,7 +51,8 @@ pub const BYTES_KEPT: usize = 16 * 1024;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Timeouts {
-    /// An adapter command.
+    /// An adapter command. The adapter answers at once; the wait is for the link, which over the
+    /// phone paused for up to 3.5 s about every two minutes (2026-12-23, docs/core.md).
     pub command: Duration,
     /// ATZ, which runs the LED test.
     pub reset: Duration,
@@ -65,8 +66,8 @@ pub struct Timeouts {
 impl Default for Timeouts {
     fn default() -> Self {
         Timeouts {
-            command: Duration::from_secs(3),
-            reset: Duration::from_secs(6),
+            command: Duration::from_secs(10),
+            reset: Duration::from_secs(10),
             request: Duration::from_secs(10),
             quiet: Duration::from_millis(500),
         }
@@ -880,6 +881,8 @@ mod tests {
             vehicle: "a",
             request: 0x726,
             did: 0xDE0D,
+            bytes: &[],
+            extended_session: false,
             evidence: "a test",
         }];
         let mut script = String::new();

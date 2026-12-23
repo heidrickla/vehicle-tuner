@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use vt_diag::profile::Profile;
 use vt_link::elm::parse_frame;
-use vt_link::guard::MAX_REQUEST_BYTES;
+use vt_link::guard::{EXTENDED_SESSION, MAX_REQUEST_BYTES, needs_extended_session};
 use vt_link::isotp::reassemble;
 use vt_link::replay::{from_hex, to_hex};
 use vt_link::{Approved, Transport};
@@ -24,6 +24,8 @@ pub enum Fault {
     Moving,
     /// The ignition is off: the engine computer does not answer.
     IgnitionOff,
+    /// The module does not open the session a write needs.
+    NoSession,
     /// The module refuses the write.
     Refuse,
     /// The module says yes and keeps the old value.
@@ -63,6 +65,10 @@ struct Module {
     ids: BTreeMap<u16, Vec<u8>>,
     blocks: BTreeMap<u16, Vec<u8>>,
     codes: Vec<[u8; 4]>,
+    /// It refuses a write outside its extended session, as the real one did.
+    wants_session: bool,
+    /// Its last request in the extended session.
+    extended: Option<Instant>,
 }
 
 /// The vehicle. It outlives a connection, as a real one does.
@@ -82,6 +88,9 @@ pub struct SimVehicle {
 
 /// How long a slow module takes to store a write.
 const SLOW: Duration = Duration::from_millis(700);
+
+/// How long the extended session lasts without a request.
+const SESSION_ENDS: Duration = Duration::from_secs(5);
 
 /// The PIDs a vehicle with no saved PID list is given.
 const DEFAULT_PIDS: &[u8] = &[
@@ -120,6 +129,8 @@ impl SimVehicle {
                     ids,
                     blocks: m.blocks.clone(),
                     codes,
+                    wants_session: needs_extended_session(&profile.id, m.request),
+                    extended: None,
                 },
             );
         }
@@ -132,6 +143,8 @@ impl SimVehicle {
                 ids: BTreeMap::new(),
                 blocks: BTreeMap::new(),
                 codes: Vec::new(),
+                wants_session: false,
+                extended: None,
             });
         SimVehicle {
             modules,
@@ -229,6 +242,10 @@ impl SimVehicle {
         let (vin, pids) = (self.vin.clone(), self.pids.clone());
         let module = self.modules.get_mut(&request).filter(|m| m.bus == bus)?;
         let refuse = |nrc: u8| Some(vec![0x7F, r[0], nrc]);
+        module.extended = module
+            .extended
+            .filter(|t| t.elapsed() < SESSION_ENDS)
+            .map(|_| Instant::now());
         match r {
             [0x09, 0x02] => {
                 let mut out = vec![0x49, 0x02, 0x01];
@@ -276,6 +293,14 @@ impl SimVehicle {
                 out.extend(module.codes.iter().flatten());
                 Some(out)
             }
+            r if r == EXTENDED_SESSION => {
+                if self.fault == Fault::NoSession {
+                    return refuse(0x22);
+                }
+                module.extended = Some(Instant::now());
+                Some(vec![0x50, 0x03, 0x00, 0x32, 0x01, 0xF4])
+            }
+            [0x2E, ..] if module.wants_session && module.extended.is_none() => refuse(0x7F),
             [0x2E, hi, lo, data @ ..] => {
                 let did = u16::from_be_bytes([*hi, *lo]);
                 let Some(block) = module.blocks.get_mut(&did) else {

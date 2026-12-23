@@ -5,7 +5,7 @@
 //! Everything not on the allowlists below is refused, and the refusal says why.
 //!
 //! Writes have one way through, [`ReadOnlyGuard::approve_write`], and it opens only for a write in
-//! [`PROVEN_WRITES`] (empty: none has been tried on a real vehicle) or on a simulated vehicle.
+//! [`PROVEN_WRITES`] or on a simulated vehicle. The extended session goes the same way.
 
 use std::fmt;
 
@@ -77,18 +77,55 @@ pub struct ProvenWrite {
     /// The module's request ID.
     pub request: u16,
     pub did: u16,
+    /// The bytes of the block that were changed and read back, counted from 0. The guard admits the
+    /// block; whoever plans a write keeps to these.
+    pub bytes: &'static [usize],
+    /// The module refuses the write in its default session and takes it in the extended one.
+    pub extended_session: bool,
     /// Where the proof is written down.
     pub evidence: &'static str,
 }
 
 /// The writes the guard lets through to a real vehicle. An entry is added only with the record of
 /// a write and read-back on that vehicle.
-pub const PROVEN_WRITES: &[ProvenWrite] = &[];
+pub const PROVEN_WRITES: &[ProvenWrite] = &[ProvenWrite {
+    vehicle: "ford-f150-2016",
+    request: 0x726,
+    did: 0xDE0D,
+    bytes: &[5, 6, 7, 8, 9],
+    extended_session: true,
+    evidence: "docs/dashboard.md, The first write to a real vehicle",
+}];
+
+/// The proven write of a block, if there is one.
+pub fn proven_write(vehicle: &str, request: u16, did: u16) -> Option<&'static ProvenWrite> {
+    PROVEN_WRITES
+        .iter()
+        .find(|w| (w.vehicle, w.request, w.did) == (vehicle, request, did))
+}
+
+impl ProvenWrite {
+    /// Whether going from `old` to `new` changes the proven bytes only.
+    pub fn covers(&self, old: &[u8], new: &[u8]) -> bool {
+        old.len() == new.len()
+            && (0..old.len()).all(|i| old[i] == new[i] || self.bytes.contains(&i))
+    }
+}
+
+/// Whether a module of a vehicle is known to take writes only in its extended session.
+pub fn needs_extended_session(vehicle: &str, request: u16) -> bool {
+    PROVEN_WRITES
+        .iter()
+        .any(|w| (w.vehicle, w.request) == (vehicle, request) && w.extended_session)
+}
 
 /// The as-built blocks, the only identifiers a write may name.
 pub const WRITABLE_DIDS: std::ops::RangeInclusive<u16> = 0xDE00..=0xDEFF;
 
 const WRITE_DATA_BY_IDENTIFIER: u8 = 0x2E;
+
+/// The one session request there is: DiagnosticSessionControl, extendedDiagnosticSession.
+pub const EXTENDED_SESSION: [u8; 2] = [0x10, 0x03];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Argument {
@@ -284,7 +321,8 @@ impl ReadOnlyGuard {
     }
 
     /// Whether a write may go: `2E <as-built DID> <data>` to the module the last ATSH named, when
-    /// that write is proven or `simulated` says the transport is a simulated vehicle.
+    /// that write is proven or `simulated` says the transport is a simulated vehicle; and the
+    /// extended session, to a module with a proven write that needs it.
     pub(crate) fn check_write(&self, payload: &[u8], simulated: bool) -> Result<(), Refusal> {
         if self.monitoring {
             return Err(Refusal::Monitoring);
@@ -293,6 +331,17 @@ impl ReadOnlyGuard {
             return Err(Refusal::NoAutoFormatting);
         }
         let request = self.header.ok_or(Refusal::NoHeader)?;
+        if payload == EXTENDED_SESSION {
+            let needed = |w: &ProvenWrite| w.request == request && w.extended_session;
+            return if simulated || self.proven.iter().any(needed) {
+                Ok(())
+            } else {
+                Err(Refusal::Service {
+                    sid: payload[0],
+                    name: service_name(payload[0]),
+                })
+            };
+        }
         let &[sid, hi, lo, _, ..] = payload else {
             return Err(Refusal::Form {
                 sid: payload.first().copied().unwrap_or(0),
@@ -643,15 +692,22 @@ mod tests {
 
     #[test]
     fn a_write_needs_a_simulated_vehicle_or_a_proven_entry() {
-        assert!(PROVEN_WRITES.is_empty(), "no write is proven yet");
+        const PROVEN: (u16, u16) = (0x726, 0xDE0D);
+        let listed: Vec<_> = PROVEN_WRITES.iter().map(|w| (w.request, w.did)).collect();
+        assert_eq!(listed, [PROVEN], "every other write is unproven");
         let write = [0x2E, 0xDE, 0x0B, 0x01, 0x4B, 0x0A, 0x8F];
         let mut g = ready();
         assert_eq!(g.approve_write(&write, true), Err(Refusal::NoHeader));
         send(&mut g, "ATSH726");
         for did in 0xDE00..=0xDEFFu16 {
             let [hi, lo] = did.to_be_bytes();
+            let answer = g.approve_write(&[0x2E, hi, lo, 0x00], false);
+            if did == PROVEN.1 {
+                assert!(answer.is_ok());
+                continue;
+            }
             assert_eq!(
-                g.approve_write(&[0x2E, hi, lo, 0x00], false),
+                answer,
                 Err(Refusal::Unproven {
                     request: 0x726,
                     did
@@ -684,11 +740,61 @@ mod tests {
     }
 
     #[test]
+    fn the_extended_session_opens_only_where_a_proven_write_needs_it() {
+        const ENTRY: ProvenWrite = ProvenWrite {
+            vehicle: "a",
+            request: 0x726,
+            did: 0xDE0D,
+            bytes: &[],
+            extended_session: true,
+            evidence: "a test",
+        };
+        const WITHOUT: ProvenWrite = ProvenWrite {
+            request: 0x720,
+            extended_session: false,
+            ..ENTRY
+        };
+        let mut g = ReadOnlyGuard::proving(&[ENTRY, WITHOUT]);
+        send(&mut g, "ATCAF1");
+        assert_eq!(
+            g.approve_write(&EXTENDED_SESSION, false),
+            Err(Refusal::NoHeader)
+        );
+        send(&mut g, "ATSH726");
+        let a = g.approve_write(&EXTENDED_SESSION, false).unwrap();
+        assert_eq!(a.as_bytes(), b"1003\r");
+        // No other session, and not through the door for reads.
+        for other in [
+            &[0x10, 0x01][..],
+            &[0x10, 0x02],
+            &[0x10, 0x83],
+            &[0x10, 0x03, 0x00, 0x00],
+            &[0x27, 0x01],
+        ] {
+            assert!(g.approve_write(other, true).is_err(), "{other:02X?}");
+        }
+        assert!(matches!(
+            refused(&mut g, "1003"),
+            Refusal::Service { sid: 0x10, .. }
+        ));
+        for module in ["ATSH720", "ATSH760"] {
+            send(&mut g, module);
+            assert!(matches!(
+                g.approve_write(&EXTENDED_SESSION, false),
+                Err(Refusal::Service { sid: 0x10, .. })
+            ));
+            assert!(g.approve_write(&EXTENDED_SESSION, true).is_ok());
+        }
+    }
+
+    #[test]
     fn a_write_over_one_frame_needs_segmentation() {
         const PROVEN: &[ProvenWrite] = &[ProvenWrite {
             vehicle: "a",
             request: 0x726,
             did: 0xDE0D,
+            bytes: &[],
+            extended_session: false,
             evidence: "a test",
         }];
         let mut long = vec![0x2E, 0xDE, 0x0D];

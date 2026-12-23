@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
@@ -35,6 +36,7 @@ class BridgeService : Service() {
     private val ownerThread = HandlerThread("bridge-owner").apply { start() }
     private val owner = Handler(ownerThread.looper)
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     private val host = object : BridgeHost {
         override fun post(block: () -> Unit) {
@@ -47,7 +49,15 @@ class BridgeService : Service() {
                     it.setReferenceCounted(false)
                     wakeLock = it
                 }
+            // Wi-Fi saves power and scans on its own, awake CPU or not, and the link then pauses for seconds.
+            // Android honours this one while the screen is on.
+            val wifi = wifiLock ?: getSystemService(WifiManager::class.java)
+                .createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "obdbridge:relay").also {
+                    it.setReferenceCounted(false)
+                    wifiLock = it
+                }
             if (hold && !wl.isHeld) wl.acquire() else if (!hold && wl.isHeld) wl.release()
+            if (hold && !wifi.isHeld) wifi.acquire() else if (!hold && wifi.isHeld) wifi.release()
         }
 
         override fun leave(startId: Int) {

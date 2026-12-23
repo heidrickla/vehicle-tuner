@@ -4,7 +4,7 @@
 
 use crate::vehicle::{Merged, line_place};
 use serde::{Deserialize, Serialize};
-use vt_link::PROVEN_WRITES;
+use vt_link::guard::proven_write;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -90,7 +90,7 @@ pub enum Connection {
     Simulated,
 }
 
-pub const NOT_PROVEN: &str = "Nothing has been written to a real vehicle yet, so this is locked until a write of it has been tried and read back. You can try it on the simulated vehicle.";
+pub const NOT_PROVEN: &str = "This has not been changed from here on the real vehicle yet, so it is locked until a write of it has been tried and read back. You can try it on the simulated vehicle.";
 pub const NOT_CONNECTED: &str = "Connect to the vehicle to change this.";
 
 /// Decides whether each setting can be changed on this connection. A reason already set is a fact
@@ -102,9 +102,7 @@ pub fn permit(settings: &mut [Setting], vehicle: &str, connection: Connection) {
             continue;
         }
         let proven = s.block().is_some_and(|(request, did)| {
-            PROVEN_WRITES
-                .iter()
-                .any(|w| (w.vehicle, w.request, w.did) == (vehicle, request, did))
+            proven_write(vehicle, request, did).is_some_and(|w| s.within(w.bytes))
         });
         (s.writable, s.reason) = match connection {
             Connection::Simulated => (true, None),
@@ -137,6 +135,25 @@ impl Setting {
             }
         }
         found
+    }
+
+    /// Whether every digit a choice can change lies in these bytes of the block.
+    fn within(&self, bytes: &[usize]) -> bool {
+        let choices = self
+            .choices
+            .iter()
+            .flat_map(|c| c.sets.iter().map(|d| (d.address.as_str(), &d.nibbles)));
+        let slots = self
+            .number
+            .iter()
+            .flat_map(|n| n.slots.iter().map(|(a, nibbles)| (a.as_str(), nibbles)));
+        choices.chain(slots).all(|(address, nibbles)| {
+            line_place(address).is_some_and(|(_, _, offset)| {
+                nibbles
+                    .iter()
+                    .all(|n| bytes.contains(&(offset + usize::from(n / 2))))
+            })
+        })
     }
 
     /// The label and digits a control's value stands for.
@@ -285,7 +302,7 @@ mod tests {
 
     #[test]
     fn a_real_vehicle_unlocks_only_proven_writes() {
-        let setting = |reason: Option<&str>| Setting {
+        let at = |slots: &[(&str, &[u8])], reason: Option<&str>| Setting {
             id: "x".into(),
             title: "X".into(),
             description: String::new(),
@@ -299,7 +316,10 @@ mod tests {
                 min: 0,
                 max: 255,
                 unit: "seconds".into(),
-                slots: vec![("726-14-02".into(), vec![0, 1])],
+                slots: slots
+                    .iter()
+                    .map(|(a, n)| ((*a).into(), n.to_vec()))
+                    .collect(),
             }),
             current: None,
             current_text: String::new(),
@@ -311,12 +331,32 @@ mod tests {
             note: None,
             read_at: None,
         };
+        let delay: (&str, &[u8]) = ("726-14-02", &[0, 1]);
+        let setting = |reason| at(&[delay], reason);
+        // The rest of the proven block, a control that reaches into it, another block.
+        let shut: [&[(&str, &[u8])]; 4] = [
+            &[("726-14-01", &[0, 1])],
+            &[("726-14-01", &[9])],
+            &[delay, ("726-14-01", &[8, 9])],
+            &[("726-15-02", &[0, 1])],
+        ];
         for connection in [Connection::None, Connection::Vehicle] {
-            let mut s = [setting(None)];
+            let mut s: Vec<_> = shut.iter().map(|slots| at(slots, None)).collect();
             permit(&mut s, "ford-f150-2016", connection);
-            assert!(!s[0].writable);
-            assert_eq!(s[0].reason.as_deref(), Some(NOT_PROVEN));
+            for s in &s {
+                assert!(!s.writable);
+                assert_eq!(s.reason.as_deref(), Some(NOT_PROVEN));
+            }
+            let mut other = [setting(None)];
+            permit(&mut other, "dodge-durango-2016", connection);
+            assert_eq!(other[0].reason.as_deref(), Some(NOT_PROVEN));
         }
+        let mut s = [setting(None), setting(Some("the map marks it"))];
+        permit(&mut s, "ford-f150-2016", Connection::Vehicle);
+        assert!(s[0].writable && !s[1].writable);
+        let mut s = [setting(None)];
+        permit(&mut s, "ford-f150-2016", Connection::None);
+        assert_eq!(s[0].reason.as_deref(), Some(NOT_CONNECTED));
         let mut s = [setting(None), setting(Some("the map marks it"))];
         permit(&mut s, "ford-f150-2016", Connection::Simulated);
         assert!(s[0].writable && !s[1].writable);

@@ -1,6 +1,6 @@
 # Diagnostic core
 
-The core: the adapter link, the command and diagnostic layers, the first-read probe and the replay simulator. Every line sent to the adapter passes one guard. The guard admits reads, and as-built writes only to a simulated vehicle or where a write has been proven on the real one; none has yet, so nothing here can write to a real vehicle (decision 7: the system is fully mapped before anything is written).
+The core: the adapter link, the command and diagnostic layers, the first-read probe and the replay simulator. Every line sent to the adapter passes one guard. The guard admits reads, and as-built writes only to a simulated vehicle or where a write has been proven on the real one: so far one block of the F-150's body computer.
 
 ## Crates
 
@@ -97,7 +97,9 @@ As-built writes have a door of their own, `approve_write`, reached only through 
 | it is at most 511 bytes, whose hex and carriage return fit the adapter's 1024-character command buffer | `TooLong` |
 | it fits one frame (7 bytes), or STCSEGT1 was delivered since the last reset | `NoSegmentation` |
 
-`PROVEN_WRITES` is empty. An entry names the vehicle, the module, the DID and the evidence: a write made on that vehicle with the owner's yes for that write, and read back.
+An entry in `PROVEN_WRITES` names the vehicle, the module, the DID, the bytes of the block that were changed, whether the module wants its extended session for it, and the evidence: a write made on that vehicle with the owner's yes for that write, and read back. The guard admits the block; the dashboard offers only settings that lie wholly in those bytes and sends a real vehicle nothing that changes another byte. The one entry is the F-150's headlight delays ([dashboard.md](dashboard.md#the-first-write-to-a-real-vehicle)).
+
+The same door admits one session request, `10 03` (extended diagnostic session), to a module with an entry that wants it, or on a simulated vehicle. The module leaves the session by itself about 5 seconds after the last request, so nothing is sent to end it. Every other session, and 0x27, stays refused.
 
 Every as-built block makes a write of more than seven bytes, so it goes out as ISO 15765-2 frames: a first frame, the module's flow control, then consecutive frames spaced as the module asks. The adapter does the splitting and the waiting once STCSEGT1 is on (manual rev F, section 8.8; off by default, not among the settings it saves). `Link::request_write` checks that the write may go, sends STCSEGT1, then the whole request on one line. Reads stay within one frame, so segmentation changes nothing for them.
 
@@ -126,10 +128,12 @@ The guard's tests cover each refused class. Removing a refusal turns a test red;
 
 | Timeout | Default |
 |---|---|
-| adapter command | 3 s |
-| reset | 6 s |
+| adapter command | 10 s |
+| reset | 10 s |
 | vehicle request | 10 s |
 | silence before a reset out of step | 500 ms |
+
+An adapter command is answered in milliseconds, so its timeout is for the link. On 2026-12-23 the phone's link to the relay paused for 3.0 to 3.5 seconds about every two minutes, often with a second pause ten seconds later. The adapter's stream and the phone's sensor stream stopped together and the sensor samples taken meanwhile arrived in a burst, so it was the phone's network and neither the adapter nor a sleeping phone. The timeout was 3 seconds then: a pause during a vehicle request passed unseen, and three pauses during an adapter command ended two full reads and one connection, with the answer arriving a moment later.
 
 The prompt is the only boundary between one exchange's answer and the next. An exchange that ends without it (a timeout, or a transport error on the read or the write) puts the link out of step: every later exchange is refused with `OutOfStep`, without writing, because whatever arrives next may answer the earlier line. Only `init` sends while out of step: if the adapter may be monitoring (a listen cut short, or an STMA or interrupt whose write failed), it first sends the guard's one-space interrupt, which an adapter that is not monitoring discards, and a failed interrupt leaves the next `init` to send it again; then it reads and discards until the line has been silent for 500 ms (`Timeouts::quiet`), keeping the first `BYTES_KEPT` of what it discards and counting the rest, logs that as an exchange with nothing sent, then resets, and the link is in step again only when the reset's reply carries the `ELM327` banner. A line that does not go silent within a request timeout plus the quiet time ends the drain with `NeverQuiet` (the byte count and the kept start), still out of step. This is in `Link`, so every caller (the probe, the logger, `vt_diag::pids`) has it.
 
@@ -226,7 +230,7 @@ Run order:
 3. On the OBD bus, target 7E0: read the VIN with 09 02 and follow the supported-PID bitmaps from 01 00.
 4. For each module on this bus, or on an unknown bus and not yet found: read the first identification DID; NO DATA means the module is absent here. For a present module read every identification DID, as-built DIDs from DE00 upward until the first non-positive answer, and DTCs with 19 02 FF.
 
-A module-level parse error is kept in that module's record; a link error stops the run and sets `aborted`.
+A module-level parse error is kept in that module's record. When the adapter does not answer in time, the probe resets it (three tries, up to five times in a read), goes back to the bus and reads the interrupted module again from its start; the reset shows in `exchanges`. A read may repeat a request because it changes nothing; a write is never sent again. Any other link error, or an adapter that stays quiet, stops the run and sets `aborted`.
 
 ## Snapshot format
 
