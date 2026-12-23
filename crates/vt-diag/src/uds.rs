@@ -1,10 +1,12 @@
-//! UDS reads: 0x22 ReadDataByIdentifier and 0x19 ReadDTCInformation.
+//! UDS reads, 0x22 ReadDataByIdentifier and 0x19 ReadDTCInformation, and the one write, 0x2E
+//! WriteDataByIdentifier, which the guard holds back from every vehicle it is not proven on.
 
-use crate::response::{DiagError, Read, read_with, request};
+use crate::response::{DiagError, Read, read_with, request, request_write};
 use vt_link::{Link, Transport};
 
 pub const READ_DATA_BY_IDENTIFIER: u8 = 0x22;
 pub const READ_DTC_INFORMATION: u8 = 0x19;
+pub const WRITE_DATA_BY_IDENTIFIER: u8 = 0x2E;
 pub const REPORT_DTC_BY_STATUS_MASK: u8 = 0x02;
 
 /// Reads one DID; the value is the bytes after `62 <DID>`.
@@ -13,6 +15,22 @@ pub fn read_did<T: Transport>(link: &mut Link<T>, did: u16) -> Result<Read<Vec<u
     let payload = [READ_DATA_BY_IDENTIFIER, hi, lo];
     let outcome = request(link, &payload)?;
     read_with(&payload, outcome, 3, |v| Ok(v.to_vec()))
+}
+
+/// Writes one DID; `Read::Value(())` is the module's `6E <DID>`, which says it took the data and
+/// not that it kept it, so the caller reads it back.
+pub fn write_did<T: Transport>(
+    link: &mut Link<T>,
+    did: u16,
+    data: &[u8],
+) -> Result<Read<()>, DiagError> {
+    let [hi, lo] = did.to_be_bytes();
+    let mut payload = vec![WRITE_DATA_BY_IDENTIFIER, hi, lo];
+    payload.extend_from_slice(data);
+    let outcome = request_write(link, &payload)?;
+    read_with(&payload, outcome, 3, |rest| {
+        rest.is_empty().then_some(()).ok_or("data after the DID")
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

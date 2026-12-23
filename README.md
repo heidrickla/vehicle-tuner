@@ -1,6 +1,10 @@
 # vehicle-tuner
 
-Read-only diagnostics, live data logging and as-built decoding for a 2016 Ford F-150 through an OBDLink MX adapter, with an Android bridge app and module maps for the F-150, a 2016 Dodge Durango and a 2021 GMC Sierra 1500.
+Diagnostics, a dashboard, live data logging and as-built decoding for a 2016 Ford F-150 and a 2016 Dodge Durango through an OBDLink MX adapter, with an Android bridge app and module maps for both and a 2021 GMC Sierra 1500. It only reads: settings can be changed on a simulated vehicle, and on a real one once a write has been proven there.
+
+| Dashboard | Settings, on a phone |
+|---|---|
+| ![Dashboard: battery gauge, voltage history, trouble codes, engine gauges](docs/screenshots/dashboard.jpg) | ![Settings: tire size selection, auto stop-start and Bambi mode toggles](docs/screenshots/dashboard-settings-phone.jpg) |
 
 | Relay, paired devices, controls | Phone sensors and log |
 |---|---|
@@ -9,10 +13,10 @@ Read-only diagnostics, live data logging and as-built decoding for a 2016 Ford F
 ## Install
 
 ```
-cargo install --locked --git https://github.com/heidrickla/vehicle-tuner vt-probe vt-log asbuilt
+cargo install --locked --git https://github.com/heidrickla/vehicle-tuner vt-dash vt-probe vt-log asbuilt
 ```
 
-This installs `vt-probe`, `vt-log`, `asbuilt-import`, `asbuilt-factory` and `asbuilt-diff`. The phone app builds from `android/` ([android/README.md](android/README.md)).
+This installs `vt-dash`, `vt-probe`, `vt-log`, `asbuilt-import`, `asbuilt-factory` and `asbuilt-diff`. The phone app builds from `android/` ([android/README.md](android/README.md)).
 
 ## Example
 
@@ -43,6 +47,9 @@ The Android bridge links the adapter and phone sensors to the console relay. Use
 
 | Job | Command |
 |---|---|
+| Dashboard, on saved reads and a simulated vehicle | `vt-dash`, then open http://127.0.0.1:7320 |
+| Dashboard, with the adapter and for a phone | `vt-dash --adapter relay:192.0.2.10/pixel-obd --bind 0.0.0.0:7320`, then open the link it prints |
+| Dashboard, on invented data | `vt-dash --data crates/vt-dash/demo` |
 | First read of a vehicle | `vt-probe ford-f150-2016 relay:192.0.2.10/pixel-obd --token-file <file>` |
 | First read over the MX Wi-Fi | `vt-probe ford-f150-2016 tcp:<adapter address>:35000` |
 | Log live data with the phone's sensors | `vt-log record ford-f150-2016 relay:192.0.2.10/pixel-obd --phone relay:192.0.2.10/pixel-sensors --pids 0D,0C` |
@@ -55,6 +62,7 @@ The Android bridge links the adapter and phone sensors to the console relay. Use
 
 | Tool | What it does |
 |---|---|
+| `vt-dash` | Shows both vehicles in a browser: battery, live values, modules, trouble codes, and every setting the maps describe ([docs/dashboard.md](docs/dashboard.md)) |
 | `vt-probe` | Identifies the adapter, reads the VIN, finds each bus's bit rate, then reads every profile module's identification DIDs, as-built blocks and stored DTCs; writes a JSON snapshot and a replayable recording |
 | `vt-log record` | Logs mode 01 PIDs at a set interval, beside the phone's GNSS, motion and barometer stream |
 | `vt-log speedo` | Compares the PCM's speed with GNSS over steady stretches and derives the rolling circumference |
@@ -85,6 +93,7 @@ Without the map, `asbuilt-factory` and `asbuilt-diff` still read the factory fil
 | Doc | Covers |
 |---|---|
 | [docs/core.md](docs/core.md) | the diagnostic core: transports, guard, command and diagnostic layers, logger, probe, formats |
+| [docs/dashboard.md](docs/dashboard.md) | the dashboard: running it, where its settings come from, how a change is made |
 | [docs/decisions.md](docs/decisions.md) | the project's settled decisions |
 | [docs/map/](docs/map/) | module, network, protocol and as-built maps per vehicle |
 | [android/README.md](android/README.md) | the phone app: pairing, the service, the sensor stream, installs |

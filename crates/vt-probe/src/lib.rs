@@ -3,7 +3,7 @@
 pub mod probe;
 pub mod snapshot;
 
-pub use probe::{Options, RunInfo, run};
+pub use probe::{Options, RunInfo, run, run_with, select_bus};
 pub use snapshot::Snapshot;
 
 use std::time::{SystemTime, UNIX_EPOCH};

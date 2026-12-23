@@ -7,10 +7,16 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::fmt;
 
-pub const BUILTIN: &[(&str, &str)] = &[(
-    "ford-f150-2016",
-    include_str!("../profiles/ford-f150-2016.json"),
-)];
+pub const BUILTIN: &[(&str, &str)] = &[
+    (
+        "ford-f150-2016",
+        include_str!("../profiles/ford-f150-2016.json"),
+    ),
+    (
+        "dodge-durango-2016",
+        include_str!("../profiles/dodge-durango-2016.json"),
+    ),
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Profile {
@@ -320,6 +326,21 @@ mod tests {
             assert!(ids.contains(&d), "{d:04X}");
         }
         assert_eq!(ids.len(), ids.iter().collect::<BTreeSet<_>>().len());
+    }
+
+    #[test]
+    fn the_durango_profile_names_no_vehicle_and_asks_for_no_as_built_blocks() {
+        let p = Profile::load("dodge-durango-2016").unwrap();
+        assert_eq!(p.vin, None);
+        assert_eq!(p.as_built_max_blocks, 0, "as-built blocks are Ford's");
+        assert_eq!(p.modules.len(), 36);
+        assert_eq!(
+            p.buses
+                .iter()
+                .map(|b| b.bauds.as_slice())
+                .collect::<Vec<_>>(),
+            [&[500_000][..], &[125_000]]
+        );
     }
 
     #[test]

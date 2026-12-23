@@ -346,6 +346,10 @@ impl<T: Transport> Transport for Recorder<T> {
     fn describe(&self) -> String {
         self.inner.describe()
     }
+
+    fn simulated(&self) -> bool {
+        self.inner.simulated()
+    }
 }
 
 pub fn to_hex(bytes: &[u8]) -> String {

@@ -1,17 +1,18 @@
 # Diagnostic core
 
-The read-only core: the adapter link, the command and diagnostic layers, the first-read probe and the replay simulator. Nothing in it can write to a vehicle (decision 7: the system is fully mapped before anything is written). Every line sent to the adapter passes one guard, and the guard admits only reads.
+The core: the adapter link, the command and diagnostic layers, the first-read probe and the replay simulator. Every line sent to the adapter passes one guard. The guard admits reads, and as-built writes only to a simulated vehicle or where a write has been proven on the real one; none has yet, so nothing here can write to a real vehicle (decision 7: the system is fully mapped before anything is written).
 
 ## Crates
 
 | Crate | Holds |
 |---|---|
 | `crates/vt-link` | transports (TCP, serial, relay, replay), the recorder, the read-only guard, the STN/ELM command layer, ISO-TP reassembly, an in-process fake relay for tests |
-| `crates/vt-diag` | OBD and UDS reads with positive and negative response parsing, NRC names, DTC codes, vehicle profiles (`profiles/ford-f150-2016.json` built in) |
+| `crates/vt-diag` | OBD and UDS reads and the as-built write, with positive and negative response parsing, NRC names, DTC codes, vehicle profiles (`ford-f150-2016` and `dodge-durango-2016` built in) |
 | `crates/vt-probe` | the `vt-probe` binary, the probe run and the snapshot format |
+| `crates/vt-dash` | the `vt-dash` binary: the dashboard, its simulated vehicle and the checked write ([dashboard.md](dashboard.md)) |
 | `crates/vt-log` | the `vt-log` binary: a logging run of mode 01 PIDs beside the phone's sensor stream, the recording format, and the speedometer summary |
 
-Layering: `vt-probe` and `vt-log` call `vt-diag`, which calls `vt_link::Link`, which writes only `Approved` lines to a `Transport`. An `Approved` can be made only by `ReadOnlyGuard::approve`, so no layer can reach a transport with an unchecked line.
+Layering: `vt-probe`, `vt-log` and `vt-dash` call `vt-diag`, which calls `vt_link::Link`, which writes only `Approved` lines to a `Transport`. An `Approved` can be made only by `ReadOnlyGuard::approve` and `approve_write`, so no layer can reach a transport with an unchecked line.
 
 ## Transports
 
@@ -24,7 +25,7 @@ Layering: `vt-probe` and `vt-log` call `vt-diag`, which calls `vt_link::Link`, w
 
 `vt_link::relay::RelayListener` attaches to a session read-only (ATTACH with write false, no replay) and has no write method; `vt-log` reads the phone's sensor session `pixel-sensors` with it, so nothing reaches the phone that way.
 
-The `Transport` trait has three methods: `write(&Approved)`, `read(buf, timeout)` where `Ok(0)` is a timeout and a closed stream is an error, and `describe()`, which never includes a credential.
+The `Transport` trait has four methods: `write(&Approved)`, `read(buf, timeout)` where `Ok(0)` is a timeout and a closed stream is an error, `describe()`, which never includes a credential, and `simulated()`, false unless a transport says otherwise. Only the dashboard's simulated vehicle says so.
 
 ## Relay transport
 
@@ -86,6 +87,16 @@ State rules: ATZ and ATWS clear auto formatting and receive-only mode. STMA need
 
 Commands refused because they save to adapter memory (checked against the STN1100 family reference and programming manual, rev F): ATSP, ATPP (all forms), ATSD, STSATI, STSDI, STWBR, STRSTNVM, STSAVCAL, STVCAL, the STBT Bluetooth family and the STSL PowerSave family. ATM1 (memory of the detected protocol) and AT@3 are refused as unlisted. Protocol selection uses STP and STPBR, which do not persist.
 
+As-built writes have a door of their own, `approve_write`, reached only through `Link::request_write`. `approve` still refuses 0x2E.
+
+| A write is admitted when | Otherwise |
+|---|---|
+| it is 0x2E on DE00 to DEFF with at least one data byte | refused by service or DID |
+| the header (ATSH) was delivered since the last reset, so the module it goes to is known | `NoHeader` |
+| the transport is a simulated vehicle, or `PROVEN_WRITES` lists that module and DID | `Unproven` |
+
+`PROVEN_WRITES` is empty. An entry names the vehicle, the module, the DID and the evidence: a write made on that vehicle with the owner's yes for that write, and read back. A write of more than seven bytes also needs multi-frame sending, which the link does not do on a real adapter yet.
+
 The guard's tests cover each refused class. Removing a refusal turns a test red; see the red proof below.
 
 ## Command layer
@@ -124,7 +135,7 @@ NRC 0x78 (response pending): the layer skips `7F sid 78` and takes the final rep
 
 ## Live PIDs
 
-`vt_diag::pids` holds the mode 01 PIDs a logger reads, with SAE J1979 scalings: 04 load, 05 coolant, 0B MAP, 0C RPM, 0D speed (km/h), 0E timing, 0F intake air, 10 MAF, 11 throttle, 33 barometer, 46 ambient air, 5C oil temperature, A6 odometer. One request carries up to six (the guard's limit for mode 01) and the reply is split by the table's lengths; a PID not asked for, missing, repeated or cut short is a malformed reply. A profile may give `tire_circumference_mm`, the rolling circumference the vehicle is set to (the F-150: 2703 mm, BCM 726-12-01 `0A8F` in the baseline read); a profile that does names its vehicle's `vin`, since the value is that one vehicle's.
+`vt_diag::pids` holds the mode 01 PIDs a logger reads, with SAE J1979 scalings: 04 load, 05 coolant, 0B MAP, 0C RPM, 0D speed (km/h), 0E timing, 0F intake air, 10 MAF, 11 throttle, 1F time since start, 21 distance with the check-engine light on, 2F fuel level, 31 distance since codes were cleared, 33 barometer, 42 module voltage, 46 ambient air, 5C oil temperature, A6 odometer. One request carries up to six (the guard's limit for mode 01) and the reply is split by the table's lengths; a PID not asked for, missing, repeated or cut short is a malformed reply. A profile may give `tire_circumference_mm`, the rolling circumference the vehicle is set to (the F-150: 2703 mm, BCM 726-12-01 `0A8F` in the baseline read); a profile that does names its vehicle's `vin`, since the value is that one vehicle's.
 
 ## Vehicle identity
 

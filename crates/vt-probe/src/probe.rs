@@ -76,6 +76,17 @@ pub fn run<T: Transport>(
     options: &Options,
     info: RunInfo,
 ) -> Snapshot {
+    run_with(link, profile, options, info, &mut |_| {})
+}
+
+/// `run`, telling `progress` what is about to be read.
+pub fn run_with<T: Transport>(
+    link: &mut Link<T>,
+    profile: &Profile,
+    options: &Options,
+    info: RunInfo,
+    progress: &mut dyn FnMut(&str),
+) -> Snapshot {
     let mut snap = Snapshot {
         format: FORMAT.into(),
         version: VERSION,
@@ -93,7 +104,7 @@ pub fn run<T: Transport>(
         aborted: None,
         exchanges: Vec::new(),
     };
-    if let Err(e) = probe(link, profile, options, &mut snap) {
+    if let Err(e) = probe(link, profile, options, &mut snap, progress) {
         snap.aborted = Some(e.to_string());
     }
     snap.exchanges = link.log().to_vec();
@@ -105,7 +116,9 @@ fn probe<T: Transport>(
     profile: &Profile,
     options: &Options,
     snap: &mut Snapshot,
+    progress: &mut dyn FnMut(&str),
 ) -> Result<(), Abort> {
+    progress("the adapter");
     snap.adapter = Some(link.init(options.reset)?);
     for bus in &profile.buses {
         let record = select_bus(link, bus, options)?;
@@ -129,6 +142,7 @@ fn probe<T: Transport>(
                 None => record.found_on.is_none(),
             };
             if wanted {
+                progress(&format!("{} on {}", module.label(), bus.name));
                 read_module(link, profile, module, &bus.id, record)?;
             }
         }
@@ -138,7 +152,7 @@ fn probe<T: Transport>(
 
 /// One candidate bit rate is used as it is; several are listened to in receive-only mode, and
 /// the first that carries frames with no errors is used. Nothing is transmitted until then.
-fn select_bus<T: Transport>(
+pub fn select_bus<T: Transport>(
     link: &mut Link<T>,
     bus: &Bus,
     options: &Options,

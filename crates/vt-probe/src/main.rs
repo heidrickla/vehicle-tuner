@@ -231,7 +231,7 @@ fn dtc_summary(d: &DtcsRecord) -> String {
     let stored: Vec<&str> = d
         .records
         .iter()
-        .filter(|r| u8::from_str_radix(&r.status, 16).is_ok_and(|s| s & 0x0C != 0))
+        .filter(|r| u8::from_str_radix(&r.status, 16).is_ok_and(vt_diag::dtc::stored))
         .map(|r| r.code.as_str())
         .collect();
     if stored.is_empty() {

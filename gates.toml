@@ -15,7 +15,7 @@ paths = ["crates/**", "Cargo.toml", "Cargo.lock", "deny.toml", "rust-toolchain.t
 [[gate]]
 name = "test"
 command = ["cargo", "nextest", "run", "--locked", "--workspace"]
-paths = ["crates/**", "Cargo.toml", "Cargo.lock", "deny.toml", "rust-toolchain.toml", ".cargo/**", "gates.toml"]
+paths = ["crates/**", "docs/map/durango/settings.md", "Cargo.toml", "Cargo.lock", "deny.toml", "rust-toolchain.toml", ".cargo/**", "gates.toml"]
 
 [[gate]]
 name = "deny"

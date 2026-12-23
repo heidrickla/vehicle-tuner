@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/console-proto", "crates/asbuilt", "crates/vt-link", "crates/vt-diag", "crates/vt-probe", "crates/vt-log"]
+members = ["crates/console-proto", "crates/asbuilt", "crates/vt-link", "crates/vt-diag", "crates/vt-probe", "crates/vt-log", "crates/vt-dash"]
 
 [workspace.package]
 edition = "2024"

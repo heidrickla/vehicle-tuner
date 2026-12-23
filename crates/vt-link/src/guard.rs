@@ -3,6 +3,9 @@
 //! A [`Transport`](crate::transport::Transport) writes only an [`Approved`] line, and only
 //! [`ReadOnlyGuard::approve`] makes one, so no caller can reach the adapter around these rules.
 //! Everything not on the allowlists below is refused, and the refusal says why.
+//!
+//! Writes have one way through, [`ReadOnlyGuard::approve_write`], and it opens only for a write in
+//! [`PROVEN_WRITES`] (empty: none has been tried on a real vehicle) or on a simulated vehicle.
 
 use std::fmt;
 
@@ -61,6 +64,28 @@ pub const SAVES_TO_ADAPTER: &[&str] = &[
 /// Largest request sent: one ISO 15765 single frame, so the adapter never segments a request.
 pub const MAX_REQUEST_BYTES: usize = 7;
 
+/// A write that worked, and read back, on a real vehicle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProvenWrite {
+    /// The profile id of the vehicle it was proven on.
+    pub vehicle: &'static str,
+    /// The module's request ID.
+    pub request: u16,
+    pub did: u16,
+    /// Where the proof is written down.
+    pub evidence: &'static str,
+}
+
+/// The writes the guard lets through to a real vehicle. An entry is added only with the record of
+/// a write and read-back on that vehicle; the frame layer must also learn to send requests over
+/// one frame first (`MAX_REQUEST_BYTES`).
+pub const PROVEN_WRITES: &[ProvenWrite] = &[];
+
+/// The as-built blocks, the only identifiers a write may name.
+pub const WRITABLE_DIDS: std::ops::RangeInclusive<u16> = 0xDE00..=0xDEFF;
+
+const WRITE_DATA_BY_IDENTIFIER: u8 = 0x2E;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Argument {
     /// Three hex digits, an 11-bit CAN ID.
@@ -90,6 +115,8 @@ enum Widen {
     AutoFormatting,
     Silent,
     MonitoringOver,
+    /// The adapter sends to this ID (ATSH).
+    Header(u16),
 }
 
 impl Approved {
@@ -133,6 +160,13 @@ pub enum Refusal {
     NotSilent,
     /// A line while the adapter is monitoring, or an interrupt while it is not.
     Monitoring,
+    /// A write not in [`PROVEN_WRITES`], on a transport that is not a simulated vehicle.
+    Unproven {
+        request: u16,
+        did: u16,
+    },
+    /// A write before the adapter was told which module to send to.
+    NoHeader,
 }
 
 impl fmt::Display for Refusal {
@@ -154,6 +188,11 @@ impl fmt::Display for Refusal {
             Refusal::NoAutoFormatting => write!(f, "request before ATCAF1"),
             Refusal::NotSilent => write!(f, "STMA before STCMM0"),
             Refusal::Monitoring => write!(f, "out of step with monitoring"),
+            Refusal::Unproven { request, did } => write!(
+                f,
+                "writing {did:04X} to module {request:03X} has not been proven on a real vehicle"
+            ),
+            Refusal::NoHeader => write!(f, "write before ATSH named a module"),
         }
     }
 }
@@ -171,6 +210,8 @@ pub struct ReadOnlyGuard {
     silent: bool,
     /// The adapter may be monitoring: from an STMA's approval to an interrupt's delivery.
     monitoring: bool,
+    /// The module the adapter sends to, once an ATSH is delivered.
+    header: Option<u16>,
     approvals: u64,
 }
 
@@ -193,6 +234,56 @@ impl ReadOnlyGuard {
         let mut bytes = text.clone().into_bytes();
         bytes.push(b'\r');
         Ok(self.approved(text, bytes, widens))
+    }
+
+    /// The one way through for a write: `2E <as-built DID> <data>` to the module the last ATSH
+    /// named, when that write is proven or `simulated` says the transport is a simulated vehicle.
+    pub(crate) fn approve_write(
+        &mut self,
+        payload: &[u8],
+        simulated: bool,
+    ) -> Result<Approved, Refusal> {
+        if self.monitoring {
+            return Err(Refusal::Monitoring);
+        }
+        if !self.auto_formatting {
+            return Err(Refusal::NoAutoFormatting);
+        }
+        let request = self.header.ok_or(Refusal::NoHeader)?;
+        let &[sid, hi, lo, _, ..] = payload else {
+            return Err(Refusal::Form {
+                sid: payload.first().copied().unwrap_or(0),
+                reason: "a write is 2E, a 2-byte DID and its data",
+            });
+        };
+        if sid != WRITE_DATA_BY_IDENTIFIER {
+            return Err(Refusal::Service {
+                sid,
+                name: service_name(sid),
+            });
+        }
+        let did = u16::from_be_bytes([hi, lo]);
+        if !WRITABLE_DIDS.contains(&did) {
+            return Err(Refusal::Form {
+                sid,
+                reason: "only as-built blocks (DE00 to DEFF) may be written",
+            });
+        }
+        if !simulated {
+            if !PROVEN_WRITES
+                .iter()
+                .any(|w| (w.request, w.did) == (request, did))
+            {
+                return Err(Refusal::Unproven { request, did });
+            }
+            if payload.len() > MAX_REQUEST_BYTES {
+                return Err(Refusal::TooLong(payload.len()));
+            }
+        }
+        let text = crate::replay::to_hex(payload);
+        let mut bytes = text.clone().into_bytes();
+        bytes.push(b'\r');
+        Ok(self.approved(text, bytes, None))
     }
 
     /// The single space that stops monitoring; the adapter discards it.
@@ -223,6 +314,7 @@ impl ReadOnlyGuard {
             Some(Widen::AutoFormatting) => self.auto_formatting = true,
             Some(Widen::Silent) => self.silent = true,
             Some(Widen::MonitoringOver) => self.monitoring = false,
+            Some(Widen::Header(id)) => self.header = Some(id),
             None => {}
         }
     }
@@ -255,6 +347,7 @@ impl ReadOnlyGuard {
             "ATZ" | "ATWS" => {
                 self.auto_formatting = false;
                 self.silent = false;
+                self.header = None;
                 None
             }
             "ATCAF1" => Some(Widen::AutoFormatting),
@@ -268,7 +361,13 @@ impl ReadOnlyGuard {
                 self.monitoring = true;
                 None
             }
-            _ => None,
+            _ => match text.strip_prefix("ATSH") {
+                Some(id) => {
+                    self.header = None;
+                    u16::from_str_radix(id, 16).ok().map(Widen::Header)
+                }
+                None => None,
+            },
         })
     }
 
@@ -495,6 +594,48 @@ mod tests {
                 "{r}"
             );
         }
+    }
+
+    #[test]
+    fn a_write_needs_a_simulated_vehicle_or_a_proven_entry() {
+        assert!(PROVEN_WRITES.is_empty(), "no write is proven yet");
+        let write = [0x2E, 0xDE, 0x0B, 0x01, 0x4B, 0x0A, 0x8F, 0x56];
+        let mut g = ready();
+        assert_eq!(g.approve_write(&write, true), Err(Refusal::NoHeader));
+        send(&mut g, "ATSH726");
+        for did in 0xDE00..=0xDEFFu16 {
+            let [hi, lo] = did.to_be_bytes();
+            assert_eq!(
+                g.approve_write(&[0x2E, hi, lo, 0x00], false),
+                Err(Refusal::Unproven {
+                    request: 0x726,
+                    did
+                })
+            );
+        }
+        let a = g.approve_write(&write, true).unwrap();
+        assert_eq!(a.as_bytes(), b"2EDE0B014B0A8F56\r");
+        // Only as-built blocks and only this service, simulated or not.
+        for other in [
+            &[0x2E, 0xF1, 0x90, 0x31][..],
+            &[0x2E, 0xDF, 0x00, 0x31],
+            &[0x2E, 0xDE, 0x0B],
+            &[0x31, 0x01, 0xFF, 0x00],
+            &[0x27, 0x01, 0x00, 0x00],
+            &[],
+        ] {
+            assert!(g.approve_write(other, true).is_err(), "{other:02X?}");
+        }
+        send(&mut g, "ATZ");
+        assert_eq!(
+            g.approve_write(&write, true),
+            Err(Refusal::NoAutoFormatting)
+        );
+        send(&mut g, "ATCAF1");
+        assert_eq!(g.approve_write(&write, true), Err(Refusal::NoHeader));
+        // An ATSH that never reached the adapter names no module.
+        let _undelivered = g.approve("ATSH726").unwrap();
+        assert_eq!(g.approve_write(&write, true), Err(Refusal::NoHeader));
     }
 
     #[test]

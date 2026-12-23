@@ -98,6 +98,23 @@ fn only_the_read_allowlist_reaches_the_adapter_of_every_service_and_length() {
     assert!(missing.is_empty(), "allowed reads not sent: {missing:?}");
 }
 
+#[test]
+fn no_write_reaches_an_adapter_that_is_not_simulated() {
+    let mut link = ready();
+    let before = link.transport().sent.len();
+    for sid in 0..=0xFFu8 {
+        for did in [0xDE00u16, 0xDE0B, 0xDEFF, 0xF190, 0x0000] {
+            for len in 3..=12usize {
+                let mut p = vec![0u8; len];
+                p[0] = sid;
+                p[1..3].copy_from_slice(&did.to_be_bytes());
+                assert!(link.request_write(&p).is_err(), "{}", hex(&p));
+            }
+        }
+    }
+    assert_eq!(link.transport().sent.len(), before);
+}
+
 /// Commands that change no stored setting and put nothing on the bus beyond flow control.
 fn is_allowed_command(c: &str) -> bool {
     const PLAIN: &[&str] = &[

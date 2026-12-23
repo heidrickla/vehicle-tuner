@@ -348,9 +348,33 @@ impl<T: Transport> Link<T> {
 
     /// Sends request bytes to the current target and reassembles what came back.
     pub fn request(&mut self, payload: &[u8]) -> Result<Reply, LinkError> {
+        self.vehicle_request(payload, |link, hex| link.approve(hex))
+    }
+
+    /// Sends an as-built write to the current target. The guard refuses it unless the write is
+    /// proven or the transport is a simulated vehicle.
+    pub fn request_write(&mut self, payload: &[u8]) -> Result<Reply, LinkError> {
+        self.vehicle_request(payload, |link, hex| {
+            let simulated = link.transport.simulated();
+            link.guard
+                .approve_write(payload, simulated)
+                .map_err(|refusal| LinkError::Refused {
+                    line: hex.to_string(),
+                    refusal,
+                })
+        })
+    }
+
+    fn vehicle_request(
+        &mut self,
+        payload: &[u8],
+        approve: impl FnOnce(&mut Self, &str) -> Result<Approved, LinkError>,
+    ) -> Result<Reply, LinkError> {
         let t = self.target.ok_or(LinkError::NoTarget)?;
         let hex = to_hex(payload);
-        let lines = self.exchange(&hex, self.timeouts.request)?;
+        self.in_step()?;
+        let approved = approve(self, &hex)?;
+        let lines = self.send_approved(&approved, self.timeouts.request)?;
         let mut record = RequestRecord {
             request_id: format!("{:03X}", t.request),
             response_id: format!("{:03X}", t.response),
@@ -425,19 +449,32 @@ impl<T: Transport> Link<T> {
 
     /// Sends one line and returns the lines before the prompt, echo and blank lines removed.
     pub fn exchange(&mut self, line: &str, timeout: Duration) -> Result<Vec<String>, LinkError> {
-        if let Some(since) = &self.out_of_step {
-            return Err(LinkError::OutOfStep {
-                since: since.clone(),
-            });
-        }
+        self.in_step()?;
         self.send_line(line, timeout)
+    }
+
+    fn in_step(&self) -> Result<(), LinkError> {
+        match &self.out_of_step {
+            Some(since) => Err(LinkError::OutOfStep {
+                since: since.clone(),
+            }),
+            None => Ok(()),
+        }
     }
 
     /// An exchange whether or not the link is in step: only `init`'s reset sends one out of step.
     fn send_line(&mut self, line: &str, timeout: Duration) -> Result<Vec<String>, LinkError> {
         let approved = self.approve(line)?;
+        self.send_approved(&approved, timeout)
+    }
+
+    fn send_approved(
+        &mut self,
+        approved: &Approved,
+        timeout: Duration,
+    ) -> Result<Vec<String>, LinkError> {
         let at_ms = self.elapsed_ms();
-        self.write(&approved)?;
+        self.write(approved)?;
         let text = self.read_until_prompt(timeout, approved.text())?;
         let lines = split_lines(&text, approved.text());
         self.push_log(Exchange {

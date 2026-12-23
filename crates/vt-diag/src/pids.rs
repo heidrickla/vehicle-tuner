@@ -91,11 +91,46 @@ const TABLE: &[PidInfo] = &[
         decode: |d| a(d) * 100.0 / 255.0,
     },
     PidInfo {
+        pid: 0x1F,
+        name: "time since engine start",
+        unit: "s",
+        len: 2,
+        decode: ab,
+    },
+    PidInfo {
+        pid: 0x21,
+        name: "distance with the check-engine light on",
+        unit: "km",
+        len: 2,
+        decode: ab,
+    },
+    PidInfo {
+        pid: 0x2F,
+        name: "fuel level",
+        unit: "%",
+        len: 1,
+        decode: |d| a(d) * 100.0 / 255.0,
+    },
+    PidInfo {
+        pid: 0x31,
+        name: "distance since codes were cleared",
+        unit: "km",
+        len: 2,
+        decode: ab,
+    },
+    PidInfo {
         pid: 0x33,
         name: "barometric pressure",
         unit: "kPa",
         len: 1,
         decode: a,
+    },
+    PidInfo {
+        pid: 0x42,
+        name: "control module voltage",
+        unit: "V",
+        len: 2,
+        decode: |d| ab(d) / 1000.0,
     },
     PidInfo {
         pid: 0x46,
@@ -241,12 +276,13 @@ mod tests {
     fn reference(pid: u8, d: &[u8]) -> f64 {
         let n = d.iter().fold(0u64, |acc, &b| acc * 256 + u64::from(b)) as f64;
         match pid {
-            0x04 | 0x11 => n * 100.0 / 255.0,
+            0x04 | 0x11 | 0x2F => n * 100.0 / 255.0,
             0x05 | 0x0F | 0x46 | 0x5C => n - 40.0,
-            0x0B | 0x0D | 0x33 => n,
+            0x0B | 0x0D | 0x1F | 0x21 | 0x31 | 0x33 => n,
             0x0C => n / 4.0,
             0x0E => n / 2.0 - 64.0,
             0x10 => n / 100.0,
+            0x42 => n / 1000.0,
             0xA6 => n / 10.0,
             _ => panic!("no reference for {pid:02X}"),
         }
@@ -264,7 +300,12 @@ mod tests {
             (0x0F, -40.0, 215.0),
             (0x10, 0.0, 655.35),
             (0x11, 0.0, 100.0),
+            (0x1F, 0.0, 65_535.0),
+            (0x21, 0.0, 65_535.0),
+            (0x2F, 0.0, 100.0),
+            (0x31, 0.0, 65_535.0),
             (0x33, 0.0, 255.0),
+            (0x42, 0.0, 65.535),
             (0x46, -40.0, 215.0),
             (0x5C, -40.0, 215.0),
             (0xA6, 0.0, 429_496_729.5),
@@ -351,7 +392,7 @@ mod tests {
             }
             sets += 1;
         }
-        assert_eq!(sets, 4095);
+        assert_eq!(sets, 31_179);
     }
 
     #[test]

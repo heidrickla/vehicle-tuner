@@ -97,6 +97,19 @@ pub fn request<T: Transport>(link: &mut Link<T>, payload: &[u8]) -> Result<Outco
     }
 }
 
+/// Sends an as-built write to the link's current target, as `request` sends a read. The guard
+/// refuses it unless it is proven or the vehicle is simulated.
+pub fn request_write<T: Transport>(
+    link: &mut Link<T>,
+    payload: &[u8],
+) -> Result<Outcome, DiagError> {
+    let target = link.target().ok_or(LinkError::NoTarget)?;
+    match link.request_write(payload)? {
+        Reply::NoData => Ok(Outcome::NoData),
+        Reply::Messages(m) => interpret(payload, u32::from(target.response), &m),
+    }
+}
+
 /// The outcome of one request from the messages a target sent. Messages from other IDs are
 /// not the target's answer and are skipped.
 pub fn interpret(payload: &[u8], from: u32, messages: &[Message]) -> Result<Outcome, DiagError> {

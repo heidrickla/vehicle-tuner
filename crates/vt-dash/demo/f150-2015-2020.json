@@ -1,0 +1,2246 @@
+{
+ "vehicle": "Demo truck, invented values",
+ "source_file": "demo",
+ "sheets": [
+  {
+   "name": "Demo",
+   "layout": "field_table",
+   "status": "current",
+   "superseded_by": null,
+   "years": null,
+   "variant": null,
+   "notes": [],
+   "rows": 58,
+   "rows_parsed": 58,
+   "rows_unparsed": 0
+  },
+  {
+   "name": "BCM (BdyCM)-old",
+   "layout": "field_table",
+   "status": "current",
+   "superseded_by": null,
+   "years": null,
+   "variant": null,
+   "notes": [],
+   "rows": 58,
+   "rows_parsed": 58,
+   "rows_unparsed": 0
+  }
+ ],
+ "modules": [
+  {
+   "name": "BCM",
+   "prefix": "726",
+   "title": "Body computer",
+   "blocks": [
+    {
+     "address": "726-01-02",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        3
+       ],
+       "name": "Panic Alarm",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Lights & horn",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Lights only",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 1
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-08-01",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        1
+       ],
+       "name": "TPMS Cfg",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 2
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        3
+       ],
+       "name": "Tire Placard Source",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Body computer",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Tire monitor",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 3
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-12-01",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        1
+       ],
+       "name": "Axle Ratio Cfg",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "3.15",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "3.31",
+         "row": null
+        },
+        {
+         "value": "2",
+         "meaning": "3.55",
+         "row": null
+        },
+        {
+         "value": "3",
+         "meaning": "3.73",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 4
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-14-02",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        0,
+        1
+       ],
+       "name": "Auto Lamps Delay[person1] (seconds converted to hex)",
+       "section": null,
+       "values": [],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 5
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        2,
+        3
+       ],
+       "name": "Auto Lamps Delay[person2] (seconds converted to hex)",
+       "section": null,
+       "values": [],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 6
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        4,
+        5
+       ],
+       "name": "Auto Lamps Delay[person3] (seconds converted to hex)",
+       "section": null,
+       "values": [],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 7
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        6,
+        7
+       ],
+       "name": "Auto Lamps Delay[person4] (seconds converted to hex)",
+       "section": null,
+       "values": [],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 8
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        8,
+        9
+       ],
+       "name": "Auto Lamps Delay[vehicle] (seconds converted to hex)",
+       "section": null,
+       "values": [],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 9
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-15-01",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        1
+       ],
+       "name": "Auto Lock[person1]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 10
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        3
+       ],
+       "name": "Auto Lock[person2]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 11
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        5
+       ],
+       "name": "Auto Lock[person3]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 12
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        7
+       ],
+       "name": "Auto Lock[person4]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 13
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        9
+       ],
+       "name": "Auto Lock[vehicle]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 14
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-15-02",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        1
+       ],
+       "name": "Auto Relock[person1]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 15
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        3
+       ],
+       "name": "Auto Relock[person2]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 16
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        5
+       ],
+       "name": "Auto Relock[person3]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 17
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        7
+       ],
+       "name": "Auto Relock[person4]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 18
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        9
+       ],
+       "name": "Auto Relock[vehicle]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 19
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-16-01",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        1
+       ],
+       "name": "Auto Unlock[person1]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 20
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        3
+       ],
+       "name": "Auto Unlock[person2]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 21
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        5
+       ],
+       "name": "Auto Unlock[person3]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 22
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        7
+       ],
+       "name": "Auto Unlock[person4]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 23
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        9
+       ],
+       "name": "Auto Unlock[vehicle]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 24
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-18-02",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        1
+       ],
+       "name": "OneTwoStage Unlock[person1]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "one stage",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "two stage",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 25
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        3
+       ],
+       "name": "OneTwoStage Unlock[person2]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "one stage",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "two stage",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 26
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        5
+       ],
+       "name": "OneTwoStage Unlock[person3]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "one stage",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "two stage",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 27
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        7
+       ],
+       "name": "OneTwoStage Unlock[person4]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "one stage",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "two stage",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 28
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        9
+       ],
+       "name": "OneTwoStage Unlock[vehicle]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "one stage",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "two stage",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 29
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-20-01",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        1
+       ],
+       "name": "Remote Start Duration[person1]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Off",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "5min",
+         "row": null
+        },
+        {
+         "value": "2",
+         "meaning": "10min",
+         "row": null
+        },
+        {
+         "value": "3",
+         "meaning": "15min",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 30
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        3
+       ],
+       "name": "Remote Start Duration[person2]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Off",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "5min",
+         "row": null
+        },
+        {
+         "value": "2",
+         "meaning": "10min",
+         "row": null
+        },
+        {
+         "value": "3",
+         "meaning": "15min",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 31
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        5
+       ],
+       "name": "Remote Start Duration[person3]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Off",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "5min",
+         "row": null
+        },
+        {
+         "value": "2",
+         "meaning": "10min",
+         "row": null
+        },
+        {
+         "value": "3",
+         "meaning": "15min",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 32
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        7
+       ],
+       "name": "Remote Start Duration[person4]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Off",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "5min",
+         "row": null
+        },
+        {
+         "value": "2",
+         "meaning": "10min",
+         "row": null
+        },
+        {
+         "value": "3",
+         "meaning": "15min",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 33
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        9
+       ],
+       "name": "Remote Start Duration[vehicle]",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Off",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "5min",
+         "row": null
+        },
+        {
+         "value": "2",
+         "meaning": "10min",
+         "row": null
+        },
+        {
+         "value": "3",
+         "meaning": "15min",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 34
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-22-02",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        3
+       ],
+       "name": "Remote Start Cfg",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 35
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        5
+       ],
+       "name": "Steering Column Lock",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 36
+       },
+       "years": null,
+       "variant": null,
+       "highlight": "red_fill",
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-26-02",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        1
+       ],
+       "name": "DRL Park Lamps",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 37
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-27-01",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        7
+       ],
+       "name": "Front Fog with High Beams Cfg",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "inhibit",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "allow",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 38
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        8
+       ],
+       "name": "High Beam Memory",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Auto Cancel",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "persistent",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 39
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-33-01",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        1
+       ],
+       "name": "Courtesy Wipe Cfg",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 40
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-34-02",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        9
+       ],
+       "name": "Speed Dependent Wipe Cfg",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 41
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-37-01",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        7
+       ],
+       "name": "Panic Button Cfg",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Double press",
+         "row": null
+        },
+        {
+         "value": "2",
+         "meaning": "Pulse",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 42
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-38-02",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        3
+       ],
+       "name": "Lock Horn Cfg",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 43
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-39-01",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        5
+       ],
+       "name": "Power Point Timeout Cfg",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 44
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-40-01",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        0,
+        1
+       ],
+       "name": "Front Tire Placard (convert p.s.i. to hex)",
+       "section": null,
+       "values": [],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 45
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        2,
+        3
+       ],
+       "name": "Rear Tire Placard (convert p.s.i. to hex)",
+       "section": null,
+       "values": [],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 46
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-41-02",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        3
+       ],
+       "name": "Key Left Horn Cfg",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 47
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-42-01",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        1
+       ],
+       "name": "Secure Idle Cfg",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 48
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-48-02",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        1
+       ],
+       "name": "Slave Exists BMS Cfg",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "absent",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "present",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 49
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        2,
+        3
+       ],
+       "name": "BMS Target Charge",
+       "section": null,
+       "values": [],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 50
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "726-57-01",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        7
+       ],
+       "name": "Bed Lamp Cfg",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "BCM (BdyCM)-old",
+        "row": 51
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "IPC",
+   "prefix": "720",
+   "title": "Cluster",
+   "blocks": [
+    {
+     "address": "720-01-02",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        2
+       ],
+       "name": "Door Ajar Chime",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "Demo",
+        "row": 52
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "720-02-01",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        1
+       ],
+       "name": "Units",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Miles",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Kilometers",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "Demo",
+        "row": 53
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        3
+       ],
+       "name": "Coolant Text",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "Demo",
+        "row": 54
+       },
+       "years": null,
+       "variant": null,
+       "highlight": "red_text",
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    },
+    {
+     "address": "720-07-01",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        3
+       ],
+       "name": "Digital Speedometer (DSF), Hood Ajar Warning (HA)",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "DSF disabled, HA disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "DSF disabled, HA enabled",
+         "row": null
+        },
+        {
+         "value": "2",
+         "meaning": "DSF enabled, HA disabled",
+         "row": null
+        },
+        {
+         "value": "3",
+         "meaning": "DSF enabled, HA enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "Demo",
+        "row": 55
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      },
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        5
+       ],
+       "name": "Turbo Boost Gauge (TB), Trailer Page (TP)",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "TB disabled, TP disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "TB disabled, TP enabled",
+         "row": null
+        },
+        {
+         "value": "2",
+         "meaning": "TB enabled, TP disabled",
+         "row": null
+        },
+        {
+         "value": "3",
+         "meaning": "TB enabled, TP enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "Demo",
+        "row": 56
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "SCCM",
+   "prefix": "724",
+   "title": "Steering column",
+   "blocks": [
+    {
+     "address": "724-01-01",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        5
+       ],
+       "name": "Lane Change # of Flashes & Hold (HLD)",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "1 flash & HLD off",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "1 flash & HLD on",
+         "row": null
+        },
+        {
+         "value": "2",
+         "meaning": "2 flashes & HLD off",
+         "row": null
+        },
+        {
+         "value": "3",
+         "meaning": "2 flashes & HLD on",
+         "row": null
+        },
+        {
+         "value": "4",
+         "meaning": "3 flashes & HLD off",
+         "row": null
+        },
+        {
+         "value": "5",
+         "meaning": "3 flashes & HLD on",
+         "row": null
+        },
+        {
+         "value": "6",
+         "meaning": "4 flashes & HLD off",
+         "row": null
+        },
+        {
+         "value": "7",
+         "meaning": "4 flashes & HLD on",
+         "row": null
+        },
+        {
+         "value": "8",
+         "meaning": "5 flashes & HLD off",
+         "row": null
+        },
+        {
+         "value": "9",
+         "meaning": "5 flashes & HLD on",
+         "row": null
+        },
+        {
+         "value": "A",
+         "meaning": "6 flashes & HLD off",
+         "row": null
+        },
+        {
+         "value": "B",
+         "meaning": "6 flashes & HLD on",
+         "row": null
+        },
+        {
+         "value": "C",
+         "meaning": "7 flashes & HLD off",
+         "row": null
+        },
+        {
+         "value": "D",
+         "meaning": "7 flashes & HLD on",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "Demo",
+        "row": 57
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "ABS",
+   "prefix": "760",
+   "title": "Brakes",
+   "blocks": [
+    {
+     "address": "760-01-01",
+     "fields": [
+      {
+       "kind": "defined",
+       "mask": "",
+       "nibbles": [
+        1
+       ],
+       "name": "Hill Start Assist Cfg",
+       "section": null,
+       "values": [
+        {
+         "value": "0",
+         "meaning": "Disabled",
+         "row": null
+        },
+        {
+         "value": "1",
+         "meaning": "Enabled",
+         "row": null
+        }
+       ],
+       "notes": [],
+       "source": {
+        "sheet": "Demo",
+        "row": 58
+       },
+       "years": null,
+       "variant": null,
+       "highlight": null,
+       "status": "current",
+       "conflicts": []
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "recipes": [
+  {
+   "name": "DRL - Low beams",
+   "years": null,
+   "notes": [],
+   "source": {
+    "sheet": "Demo",
+    "row": 59
+   },
+   "status": "current",
+   "steps": [
+    {
+     "group": 0,
+     "module_label": null,
+     "change": {
+      "module": "BCM",
+      "address": "726-50-01",
+      "mask": "",
+      "nibbles": [
+       0,
+       1
+      ],
+      "value": "01"
+     },
+     "notes": [],
+     "row": 59
+    }
+   ]
+  },
+  {
+   "name": "DRL - Fog lamps",
+   "years": null,
+   "notes": [],
+   "source": {
+    "sheet": "Demo",
+    "row": 60
+   },
+   "status": "current",
+   "steps": [
+    {
+     "group": 0,
+     "module_label": null,
+     "change": {
+      "module": "BCM",
+      "address": "726-50-01",
+      "mask": "",
+      "nibbles": [
+       0,
+       1
+      ],
+      "value": "02"
+     },
+     "notes": [],
+     "row": 60
+    }
+   ]
+  },
+  {
+   "name": "DRL - Turn signals",
+   "years": null,
+   "notes": [],
+   "source": {
+    "sheet": "Demo",
+    "row": 61
+   },
+   "status": "current",
+   "steps": [
+    {
+     "group": 0,
+     "module_label": null,
+     "change": {
+      "module": "BCM",
+      "address": "726-50-01",
+      "mask": "",
+      "nibbles": [
+       0,
+       1
+      ],
+      "value": "04"
+     },
+     "notes": [],
+     "row": 61
+    }
+   ]
+  }
+ ],
+ "procedures": [],
+ "examples": [],
+ "tire_sizes": [
+  {
+   "manufacturer": "Example",
+   "model": "Tire",
+   "size": "265/60R18",
+   "change": {
+    "module": "BCM",
+    "address": "726-12-01",
+    "mask": "",
+    "nibbles": [
+     4,
+     5,
+     6,
+     7
+    ],
+    "value": "0942"
+   },
+   "value_decimal": 2370,
+   "notes": [],
+   "submitted_by": null,
+   "source": {
+    "sheet": "Demo",
+    "row": 62
+   }
+  },
+  {
+   "manufacturer": "Example",
+   "model": "Tire",
+   "size": "275/65R18",
+   "change": {
+    "module": "BCM",
+    "address": "726-12-01",
+    "mask": "",
+    "nibbles": [
+     4,
+     5,
+     6,
+     7
+    ],
+    "value": "09D8"
+   },
+   "value_decimal": 2520,
+   "notes": [],
+   "submitted_by": null,
+   "source": {
+    "sheet": "Demo",
+    "row": 63
+   }
+  },
+  {
+   "manufacturer": "Example",
+   "model": "Tire",
+   "size": "275/55R20",
+   "change": {
+    "module": "BCM",
+    "address": "726-12-01",
+    "mask": "",
+    "nibbles": [
+     4,
+     5,
+     6,
+     7
+    ],
+    "value": "09B0"
+   },
+   "value_decimal": 2480,
+   "notes": [],
+   "submitted_by": null,
+   "source": {
+    "sheet": "Demo",
+    "row": 64
+   }
+  },
+  {
+   "manufacturer": "Example",
+   "model": "Tire",
+   "size": "35x12.5R18",
+   "change": {
+    "module": "BCM",
+    "address": "726-12-01",
+    "mask": "",
+    "nibbles": [
+     4,
+     5,
+     6,
+     7
+    ],
+    "value": "0A8C"
+   },
+   "value_decimal": 2700,
+   "notes": [],
+   "submitted_by": null,
+   "source": {
+    "sheet": "Demo",
+    "row": 65
+   }
+  }
+ ],
+ "tables": [],
+ "unparsed": []
+}

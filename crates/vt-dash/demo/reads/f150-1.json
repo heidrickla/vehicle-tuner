@@ -1,0 +1,449 @@
+{
+ "format": "vt-probe-snapshot",
+ "version": 1,
+ "taken_at": "2026-01-10T16:20:00Z",
+ "tool": "demo data, invented",
+ "profile_id": "ford-f150-2016",
+ "profile_name": "2016 Ford F-150",
+ "transport": "demo",
+ "recording": null,
+ "adapter": {
+  "reset_banner": "ELM327 v1.4b",
+  "elm": "ELM327 v1.4b",
+  "firmware": "STN1151 v4.2.1",
+  "device": "Demo adapter",
+  "voltage": "12.61"
+ },
+ "vin": {
+  "value_hex": "314654455731435034474B463132333435",
+  "value_text": "1FTEW1CP4GKF12345",
+  "outcome": "positive"
+ },
+ "pcm_supported_pids": {
+  "pids": [
+   "04",
+   "05",
+   "0B",
+   "0C",
+   "0D",
+   "0E",
+   "0F",
+   "11",
+   "1F",
+   "20",
+   "21",
+   "2F",
+   "31",
+   "33",
+   "40",
+   "42",
+   "46"
+  ],
+  "outcome": "positive"
+ },
+ "buses": [
+  {
+   "id": "hs",
+   "name": "HS-CAN",
+   "pins": "6/14",
+   "preset": 33,
+   "candidate_bauds": [
+    500000
+   ],
+   "baud": 500000,
+   "chosen_by": "profile",
+   "listens": [],
+   "baud_readback": "500000",
+   "preset_readback": null
+  },
+  {
+   "id": "ms",
+   "name": "MS-CAN",
+   "pins": "3/11",
+   "preset": 53,
+   "candidate_bauds": [
+    500000
+   ],
+   "baud": 500000,
+   "chosen_by": "profile",
+   "listens": [],
+   "baud_readback": "500000",
+   "preset_readback": null
+  }
+ ],
+ "modules": [
+  {
+   "name": "PCM",
+   "request_id": "7E0",
+   "response_id": "7E8",
+   "profile_bus": null,
+   "tried_buses": [
+    "hs"
+   ],
+   "found_on": "hs",
+   "identification": [
+    {
+     "did": "F188",
+     "value_hex": "44454D4F2D3132413635302D4141",
+     "value_text": "DEMO-12A650-AA",
+     "outcome": "positive"
+    }
+   ],
+   "as_built": [],
+   "as_built_end": null,
+   "dtcs": {
+    "availability_mask": "FF",
+    "records": [],
+    "outcome": "positive"
+   }
+  },
+  {
+   "name": "BCM",
+   "request_id": "726",
+   "response_id": "72E",
+   "profile_bus": null,
+   "tried_buses": [
+    "hs"
+   ],
+   "found_on": "hs",
+   "identification": [
+    {
+     "did": "F188",
+     "value_hex": "44454D4F2D3134433138342D4141",
+     "value_text": "DEMO-14C184-AA",
+     "outcome": "positive"
+    },
+    {
+     "did": "F113",
+     "value_hex": "44454D4F2D3134423437362D4141",
+     "value_text": "DEMO-14B476-AA",
+     "outcome": "positive"
+    }
+   ],
+   "as_built": [
+    {
+     "did": "DE00",
+     "block": 1,
+     "data_hex": "00000000000000000000",
+     "lines": [
+      "726-01-01 0000 0000 002F",
+      "726-01-02 0000 0000 0030"
+     ]
+    },
+    {
+     "did": "DE07",
+     "block": 8,
+     "data_hex": "0100000000",
+     "lines": [
+      "726-08-01 0100 0000 0037"
+     ]
+    },
+    {
+     "did": "DE0B",
+     "block": 12,
+     "data_hex": "010009B056",
+     "lines": [
+      "726-12-01 0100 09B0 5650"
+     ]
+    },
+    {
+     "did": "DE0D",
+     "block": 14,
+     "data_hex": "00000000001414141414",
+     "lines": [
+      "726-14-01 0000 0000 0042",
+      "726-14-02 1414 1414 14A7"
+     ]
+    },
+    {
+     "did": "DE0E",
+     "block": 15,
+     "data_hex": "01010101010000000000",
+     "lines": [
+      "726-15-01 0101 0101 0148",
+      "726-15-02 0000 0000 0044"
+     ]
+    },
+    {
+     "did": "DE0F",
+     "block": 16,
+     "data_hex": "0101010101",
+     "lines": [
+      "726-16-01 0101 0101 0149"
+     ]
+    },
+    {
+     "did": "DE11",
+     "block": 18,
+     "data_hex": "00000000000101010101",
+     "lines": [
+      "726-18-01 0000 0000 0046",
+      "726-18-02 0101 0101 014C"
+     ]
+    },
+    {
+     "did": "DE13",
+     "block": 20,
+     "data_hex": "0202020202",
+     "lines": [
+      "726-20-01 0202 0202 0258"
+     ]
+    },
+    {
+     "did": "DE15",
+     "block": 22,
+     "data_hex": "00000000000001010000",
+     "lines": [
+      "726-22-01 0000 0000 0050",
+      "726-22-02 0001 0100 0053"
+     ]
+    },
+    {
+     "did": "DE19",
+     "block": 26,
+     "data_hex": "00000000000000000000",
+     "lines": [
+      "726-26-01 0000 0000 0054",
+      "726-26-02 0000 0000 0055"
+     ]
+    },
+    {
+     "did": "DE1A",
+     "block": 27,
+     "data_hex": "0000000000",
+     "lines": [
+      "726-27-01 0000 0000 0055"
+     ]
+    },
+    {
+     "did": "DE20",
+     "block": 33,
+     "data_hex": "0000000000",
+     "lines": [
+      "726-33-01 0000 0000 0061"
+     ]
+    },
+    {
+     "did": "DE21",
+     "block": 34,
+     "data_hex": "00000000000000000001",
+     "lines": [
+      "726-34-01 0000 0000 0062",
+      "726-34-02 0000 0000 0164"
+     ]
+    },
+    {
+     "did": "DE24",
+     "block": 37,
+     "data_hex": "0000000200",
+     "lines": [
+      "726-37-01 0000 0002 0067"
+     ]
+    },
+    {
+     "did": "DE25",
+     "block": 38,
+     "data_hex": "00000000000001000000",
+     "lines": [
+      "726-38-01 0000 0000 0066",
+      "726-38-02 0001 0000 0068"
+     ]
+    },
+    {
+     "did": "DE26",
+     "block": 39,
+     "data_hex": "0000010000",
+     "lines": [
+      "726-39-01 0000 0100 0068"
+     ]
+    },
+    {
+     "did": "DE27",
+     "block": 40,
+     "data_hex": "2323000000",
+     "lines": [
+      "726-40-01 2323 0000 00B4"
+     ]
+    },
+    {
+     "did": "DE28",
+     "block": 41,
+     "data_hex": "00000000000000000000",
+     "lines": [
+      "726-41-01 0000 0000 006F",
+      "726-41-02 0000 0000 0070"
+     ]
+    },
+    {
+     "did": "DE29",
+     "block": 42,
+     "data_hex": "0000000000",
+     "lines": [
+      "726-42-01 0000 0000 0070"
+     ]
+    },
+    {
+     "did": "DE2F",
+     "block": 48,
+     "data_hex": "00000000000150000000",
+     "lines": [
+      "726-48-01 0000 0000 0076",
+      "726-48-02 0150 0000 00C8"
+     ]
+    },
+    {
+     "did": "DE31",
+     "block": 50,
+     "data_hex": "0100000000",
+     "lines": [
+      "726-50-01 0100 0000 007F"
+     ]
+    },
+    {
+     "did": "DE38",
+     "block": 57,
+     "data_hex": "0000000100",
+     "lines": [
+      "726-57-01 0000 0001 0086"
+     ]
+    }
+   ],
+   "as_built_end": null,
+   "dtcs": {
+    "availability_mask": "FF",
+    "records": [
+     {
+      "code": "B1D01-15",
+      "status": "28"
+     },
+     {
+      "code": "U0140-00",
+      "status": "50"
+     }
+    ],
+    "outcome": "positive"
+   }
+  },
+  {
+   "name": "IPC",
+   "request_id": "720",
+   "response_id": "728",
+   "profile_bus": null,
+   "tried_buses": [
+    "ms"
+   ],
+   "found_on": "ms",
+   "identification": [
+    {
+     "did": "F188",
+     "value_hex": "44454D4F2D3134433032362D4141",
+     "value_text": "DEMO-14C026-AA",
+     "outcome": "positive"
+    }
+   ],
+   "as_built": [
+    {
+     "did": "DE00",
+     "block": 1,
+     "data_hex": "00000000000010000000",
+     "lines": [
+      "720-01-01 0000 0000 0029",
+      "720-01-02 0010 0000 003A"
+     ]
+    },
+    {
+     "did": "DE01",
+     "block": 2,
+     "data_hex": "0000000000",
+     "lines": [
+      "720-02-01 0000 0000 002A"
+     ]
+    },
+    {
+     "did": "DE06",
+     "block": 7,
+     "data_hex": "0001020000",
+     "lines": [
+      "720-07-01 0001 0200 0032"
+     ]
+    }
+   ],
+   "as_built_end": null,
+   "dtcs": {
+    "availability_mask": "FF",
+    "records": [],
+    "outcome": "positive"
+   }
+  },
+  {
+   "name": "SCCM",
+   "request_id": "724",
+   "response_id": "72C",
+   "profile_bus": null,
+   "tried_buses": [
+    "ms"
+   ],
+   "found_on": "ms",
+   "identification": [
+    {
+     "did": "F188",
+     "value_hex": "44454D4F2D33463934332D4141",
+     "value_text": "DEMO-3F943-AA",
+     "outcome": "positive"
+    }
+   ],
+   "as_built": [
+    {
+     "did": "DE00",
+     "block": 1,
+     "data_hex": "0000040000",
+     "lines": [
+      "724-01-01 0000 0400 0031"
+     ]
+    }
+   ],
+   "as_built_end": null,
+   "dtcs": {
+    "availability_mask": "FF",
+    "records": [],
+    "outcome": "positive"
+   }
+  },
+  {
+   "name": "ABS",
+   "request_id": "760",
+   "response_id": "768",
+   "profile_bus": null,
+   "tried_buses": [
+    "hs"
+   ],
+   "found_on": "hs",
+   "identification": [
+    {
+     "did": "F188",
+     "value_hex": "44454D4F2D3134433033362D4141",
+     "value_text": "DEMO-14C036-AA",
+     "outcome": "positive"
+    }
+   ],
+   "as_built": [
+    {
+     "did": "DE00",
+     "block": 1,
+     "data_hex": "0100000000",
+     "lines": [
+      "760-01-01 0100 0000 006A"
+     ]
+    }
+   ],
+   "as_built_end": null,
+   "dtcs": {
+    "availability_mask": "FF",
+    "records": [],
+    "outcome": "positive"
+   }
+  }
+ ],
+ "aborted": null,
+ "exchanges": []
+}

@@ -1,0 +1,238 @@
+{
+ "format": "vt-probe-snapshot",
+ "version": 1,
+ "taken_at": "2026-03-20T13:10:00Z",
+ "tool": "demo data, invented",
+ "profile_id": "dodge-durango-2016",
+ "profile_name": "2016 Dodge Durango",
+ "transport": "demo",
+ "recording": null,
+ "adapter": {
+  "reset_banner": "ELM327 v1.4b",
+  "elm": "ELM327 v1.4b",
+  "firmware": "STN1151 v4.2.1",
+  "device": "Demo adapter",
+  "voltage": "14.38"
+ },
+ "vin": {
+  "value_hex": "31433444454D4141304743313233343536",
+  "value_text": "1C4DEMAA0GC123456",
+  "outcome": "positive"
+ },
+ "pcm_supported_pids": {
+  "pids": [
+   "04",
+   "05",
+   "0B",
+   "0C",
+   "0D",
+   "0E",
+   "0F",
+   "11",
+   "1F",
+   "20",
+   "21",
+   "2F",
+   "31",
+   "33",
+   "40",
+   "42",
+   "46"
+  ],
+  "outcome": "positive"
+ },
+ "buses": [
+  {
+   "id": "c",
+   "name": "CAN-C",
+   "pins": "6/14",
+   "preset": 33,
+   "candidate_bauds": [
+    500000
+   ],
+   "baud": 500000,
+   "chosen_by": "profile",
+   "listens": [],
+   "baud_readback": "500000",
+   "preset_readback": null
+  },
+  {
+   "id": "ihs",
+   "name": "CAN-IHS",
+   "pins": "3/11",
+   "preset": 53,
+   "candidate_bauds": [
+    125000
+   ],
+   "baud": 125000,
+   "chosen_by": "profile",
+   "listens": [],
+   "baud_readback": "125000",
+   "preset_readback": null
+  }
+ ],
+ "modules": [
+  {
+   "name": "PCM",
+   "request_id": "7E0",
+   "response_id": "7E8",
+   "profile_bus": null,
+   "tried_buses": [
+    "c"
+   ],
+   "found_on": "c",
+   "identification": [
+    {
+     "did": "F187",
+     "value_hex": "44454D4F2D50434D",
+     "value_text": "DEMO-PCM",
+     "outcome": "positive"
+    }
+   ],
+   "as_built": [],
+   "as_built_end": null,
+   "dtcs": {
+    "availability_mask": "FF",
+    "records": [
+     {
+      "code": "P0562-00",
+      "status": "28"
+     }
+    ],
+    "outcome": "positive"
+   }
+  },
+  {
+   "name": "BCM",
+   "request_id": "620",
+   "response_id": "504",
+   "profile_bus": null,
+   "tried_buses": [
+    "c"
+   ],
+   "found_on": "c",
+   "identification": [
+    {
+     "did": "F187",
+     "value_hex": "44454D4F2D42434D",
+     "value_text": "DEMO-BCM",
+     "outcome": "positive"
+    }
+   ],
+   "as_built": [],
+   "as_built_end": null,
+   "dtcs": {
+    "availability_mask": "FF",
+    "records": [
+     {
+      "code": "B210E-16",
+      "status": "2C"
+     }
+    ],
+    "outcome": "positive"
+   }
+  },
+  {
+   "name": "ABS",
+   "request_id": "747",
+   "response_id": "4C7",
+   "profile_bus": null,
+   "tried_buses": [
+    "c"
+   ],
+   "found_on": "c",
+   "identification": [
+    {
+     "did": "F187",
+     "value_hex": "44454D4F2D414253",
+     "value_text": "DEMO-ABS",
+     "outcome": "positive"
+    }
+   ],
+   "as_built": [],
+   "as_built_end": null,
+   "dtcs": {
+    "availability_mask": "FF",
+    "records": [],
+    "outcome": "positive"
+   }
+  },
+  {
+   "name": "PTS",
+   "request_id": "762",
+   "response_id": "4E2",
+   "profile_bus": null,
+   "tried_buses": [
+    "c"
+   ],
+   "found_on": "c",
+   "identification": [
+    {
+     "did": "F187",
+     "value_hex": "44454D4F2D505453",
+     "value_text": "DEMO-PTS",
+     "outcome": "positive"
+    }
+   ],
+   "as_built": [],
+   "as_built_end": null,
+   "dtcs": {
+    "availability_mask": "FF",
+    "records": [],
+    "outcome": "positive"
+   }
+  },
+  {
+   "name": "RFH",
+   "request_id": "740",
+   "response_id": "4C0",
+   "profile_bus": null,
+   "tried_buses": [
+    "c"
+   ],
+   "found_on": "c",
+   "identification": [
+    {
+     "did": "F187",
+     "value_hex": "44454D4F2D524648",
+     "value_text": "DEMO-RFH",
+     "outcome": "positive"
+    }
+   ],
+   "as_built": [],
+   "as_built_end": null,
+   "dtcs": {
+    "availability_mask": "FF",
+    "records": [],
+    "outcome": "positive"
+   }
+  },
+  {
+   "name": "IPC",
+   "request_id": "742",
+   "response_id": "4C2",
+   "profile_bus": null,
+   "tried_buses": [
+    "c"
+   ],
+   "found_on": "c",
+   "identification": [
+    {
+     "did": "F187",
+     "value_hex": "44454D4F2D495043",
+     "value_text": "DEMO-IPC",
+     "outcome": "positive"
+    }
+   ],
+   "as_built": [],
+   "as_built_end": null,
+   "dtcs": {
+    "availability_mask": "FF",
+    "records": [],
+    "outcome": "positive"
+   }
+  }
+ ],
+ "aborted": null,
+ "exchanges": []
+}

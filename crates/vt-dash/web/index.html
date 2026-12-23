@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<title>Vehicle dashboard</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header id="top">
+  <div id="picker" role="tablist" aria-label="Vehicle"></div>
+  <div id="link">
+    <span id="state" role="status"></span>
+    <button id="connect" type="button" class="primary">Connect</button>
+    <button id="theme" type="button" class="quiet" aria-label="Switch between dark and light"></button>
+  </div>
+</header>
+<div id="banner" hidden></div>
+<nav id="tabs" aria-label="Pages"></nav>
+<main id="main" tabindex="-1"><p class="muted">Loading</p></main>
+<dialog id="dialog"></dialog>
+<div id="toast" role="alert" hidden></div>
+<noscript>The dashboard needs JavaScript.</noscript>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

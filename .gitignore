@@ -7,3 +7,4 @@ settings.local.json
 CONTRIBUTING.md
 .cursorrules
 /.claude/
+/crates/vt-dash/demo/dashboard/

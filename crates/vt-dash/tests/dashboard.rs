@@ -1,0 +1,732 @@
+//! The dashboard against the demo data and the simulated vehicle: reads, each kind of control,
+//! the confirmation, and every way a write can go wrong.
+
+use std::io::{Read as _, Write as _};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+use vt_dash::app::{App, Config};
+use vt_dash::plan::Plan;
+use vt_dash::session::{Bench, Command, Phase, Session, lock};
+use vt_dash::settings::{Connection, permit};
+use vt_dash::sim::{Fault, SimTransport, SimVehicle};
+use vt_dash::store::{Status, Store};
+use vt_dash::vehicle::{Merged, Vehicle};
+use vt_dash::web::{Access, router};
+use vt_link::{Approved, Transport};
+
+const FORD: &str = "ford-f150-2016";
+const DODGE: &str = "dodge-durango-2016";
+
+fn demo() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("demo")
+}
+
+/// A folder of the test's own, removed at its end.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Folder {
+        let dir = std::env::temp_dir().join(format!("vt-dash-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Folder(dir)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn app(state: &Folder) -> App {
+    let app = App::load(Config {
+        data: demo(),
+        state: state.0.clone(),
+        adapter: None,
+        token_file: None,
+        shared: true,
+        pace: Duration::ZERO,
+        interval: Duration::from_millis(5),
+    })
+    .unwrap();
+    assert_eq!(app.notes, Vec::<String>::new());
+    app
+}
+
+fn page(app: &App, vehicle: &str) -> Value {
+    serde_json::to_value(app.page(vehicle).unwrap()).unwrap()
+}
+
+fn setting(app: &App, id: &str) -> Value {
+    page(app, FORD)["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id)
+        .unwrap_or_else(|| panic!("no setting {id}"))
+        .clone()
+}
+
+fn connection(app: &App) -> Value {
+    serde_json::to_value(app.live()).unwrap()["connection"].clone()
+}
+
+fn until(app: &App, what: &str, done: impl Fn(&Value) -> bool) -> Value {
+    let start = Instant::now();
+    loop {
+        let c = connection(app);
+        if done(&c) {
+            return c;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(6),
+            "waiting for {what}: {c}"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn connect(app: &App, vehicle: &str) {
+    app.connect(vehicle, true, false, None).unwrap();
+    until(app, "the connection", |c| c["phase"] == "live");
+}
+
+fn disconnect(app: &App) {
+    app.disconnect().unwrap();
+    let start = Instant::now();
+    while !app.disconnected() {
+        assert!(start.elapsed() < Duration::from_secs(6), "still connected");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Chooses, confirms and waits; the outcome, and the change as recorded.
+fn write(app: &App, id: &str, choice: &str) -> (Value, Value) {
+    let plan = serde_json::to_value(app.plan(FORD, id, choice).unwrap()).unwrap();
+    app.write(plan["id"].as_str().unwrap()).unwrap();
+    settle(app)
+}
+
+fn settle(app: &App) -> (Value, Value) {
+    let c = until(app, "the write", |c| {
+        !c["outcome"].is_null() && c["job"].is_null()
+    });
+    (c["outcome"].clone(), page(app, FORD)["changes"][0].clone())
+}
+
+fn restore(app: &App, change: &Value) -> (Value, Value) {
+    let plan = app.restore(FORD, change["id"].as_str().unwrap()).unwrap();
+    let plan = serde_json::to_value(plan).unwrap();
+    assert_eq!(plan["restores"], true);
+    app.write(plan["id"].as_str().unwrap()).unwrap();
+    settle(app)
+}
+
+#[test]
+fn with_nothing_connected_the_saved_reads_show() {
+    let dir = Folder::new("saved");
+    let app = app(&dir);
+    let p = page(&app, FORD);
+    assert_eq!(p["vin"], "…2345", "only the end of a VIN is shown");
+    assert_eq!(p["reads"].as_array().unwrap().len(), 3);
+    assert_eq!(p["volts"][2]["volts"], 12.31);
+    assert_eq!(p["volts"][2]["at"], "2026-03-14T18:30:00Z");
+    let engine = p["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["request"] == "7E0")
+        .unwrap();
+    assert_eq!(engine["title"], "Engine computer");
+    assert_eq!(engine["codes"]["stored"][0]["code"], "P0128-00");
+    let all = serde_json::to_string(&p).unwrap();
+    assert!(!all.contains("1FTEW1CP4GKF12345"));
+    for s in p["settings"].as_array().unwrap() {
+        assert_eq!(s["writable"], false, "{}", s["title"]);
+        assert!(s["reason"].is_string(), "{}", s["title"]);
+    }
+    assert!(app.plan(FORD, "bambi-mode", "off").is_err());
+    let d = page(&app, DODGE);
+    assert!(d["settings"].as_array().unwrap().len() > 60);
+    assert!(d["settings_note"].is_string());
+}
+
+#[test]
+fn every_catalog_setting_is_found_in_the_demo_map() {
+    let dir = Folder::new("catalog");
+    let app = app(&dir);
+    let p = page(&app, FORD);
+    let found = p["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["featured"].is_number())
+        .count();
+    let catalog: Vec<Value> = serde_json::from_str(include_str!("../src/catalog.json")).unwrap();
+    assert_eq!(found, catalog.len());
+    let tire = setting(&app, "tire-size");
+    assert_eq!(tire["kind"], "select");
+    assert_eq!(tire["current_text"], "35x12.5R18 (2700 mm): Example Tire");
+    assert_eq!(tire["factory_text"], "275/55R20 (2480 mm): Example Tire");
+    assert_eq!(tire["changed"], true);
+    let stop = setting(&app, "auto-stop-start");
+    assert_eq!(
+        (&stop["kind"], &stop["current"], &stop["factory_text"]),
+        (&"toggle".into(), &"off".into(), &"On".into())
+    );
+    let fixed = p["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["title"] == "Steering Column Lock")
+        .unwrap();
+    assert!(fixed["reason"].as_str().unwrap().contains("do not change"));
+}
+
+#[test]
+fn a_connection_shows_live_values_and_a_full_read() {
+    let dir = Folder::new("live");
+    let app = app(&dir);
+    connect(&app, FORD);
+    let c = until(&app, "a value", |c| c["values"]["12"].is_array());
+    assert_eq!(c["simulated"], true);
+    assert!(c["values"]["12"][0].as_f64().unwrap() > 600.0);
+    assert!((13.9..14.3).contains(&c["volts"].as_f64().unwrap()));
+    app.read().unwrap();
+    assert!(app.read().is_err(), "one job at a time");
+    let c = until(&app, "the read", |c| !c["outcome"].is_null());
+    assert_eq!(c["outcome"]["text"], "5 modules read.");
+    let p = page(&app, FORD);
+    assert_eq!(p["simulated"], true);
+    disconnect(&app);
+    let p = page(&app, FORD);
+    assert_eq!(p["simulated"], false);
+    assert_eq!(
+        p["volts"].as_array().unwrap().len(),
+        3,
+        "nothing simulated is kept"
+    );
+    assert!(!dir.0.join("reads").exists());
+}
+
+#[test]
+fn the_dodge_connects_too_and_has_nothing_to_write() {
+    let dir = Folder::new("dodge");
+    let app = app(&dir);
+    connect(&app, DODGE);
+    until(&app, "a value", |c| c["values"]["5"].is_array());
+    let p = page(&app, DODGE);
+    assert!(
+        p["settings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["writable"] == false)
+    );
+}
+
+#[test]
+fn a_toggle_a_choice_and_a_number_are_written_read_back_and_restored() {
+    let dir = Folder::new("write");
+    let app = app(&dir);
+    connect(&app, FORD);
+    let tire = setting(&app, "tire-size");
+    let key = |label: &str| {
+        tire["choices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["label"].as_str().unwrap().starts_with(label))
+            .unwrap()["key"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    for (id, choice, before, after) in [
+        ("bambi-mode", "off", "On", "Off"),
+        (
+            "tire-size",
+            key("275/65R18").as_str(),
+            "35x12.5R18",
+            "275/65R18",
+        ),
+        ("autolamp-delay", "45", "30 seconds", "45 seconds"),
+        ("two-stage-unlock", "off", "On", "Off"),
+        ("digital-speed", "off", "On", "Off"),
+    ] {
+        let text = |s: Value| s["current_text"].as_str().unwrap().to_string();
+        assert!(text(setting(&app, id)).starts_with(before), "{id}");
+        let (outcome, change) = write(&app, id, choice);
+        assert_eq!(outcome["ok"], true, "{id}: {outcome}");
+        assert_eq!(change["status"], "verified");
+        assert_eq!(change["read_back"], change["new_data"]);
+        assert!(text(setting(&app, id)).starts_with(after), "{id}");
+        let (outcome, back) = restore(&app, &change);
+        assert_eq!(outcome["ok"], true, "{id}: {outcome}");
+        assert_eq!(back["new_data"], change["old_data"]);
+        assert!(text(setting(&app, id)).starts_with(before), "{id}");
+        let first = page(&app, FORD)["changes"][1].clone();
+        assert_eq!(first["restored_by"], back["id"]);
+        assert!(app.restore(FORD, back["id"].as_str().unwrap()).is_err());
+    }
+}
+
+#[test]
+fn the_question_shows_old_and_new_and_is_good_once() {
+    let dir = Folder::new("plan");
+    let app = app(&dir);
+    connect(&app, FORD);
+    let plan = serde_json::to_value(app.plan(FORD, "bambi-mode", "off").unwrap()).unwrap();
+    assert_eq!((&plan["old"], &plan["new"]), (&"On".into(), &"Off".into()));
+    assert_eq!(plan["lines"][0]["before"], "726-27-01 0000 0001 0056");
+    assert_eq!(plan["lines"][0]["after"], "726-27-01 0000 0000 0055");
+    assert_eq!(plan["bytes_changed"], 1);
+    assert_eq!(
+        setting(&app, "bambi-mode")["current"],
+        "on",
+        "asking writes nothing"
+    );
+    let id = plan["id"].as_str().unwrap();
+    app.write(id).unwrap();
+    settle(&app);
+    assert!(app.write(id).is_err());
+    assert!(app.plan(FORD, "bambi-mode", "off").is_err(), "already off");
+    assert!(app.plan(FORD, "autolamp-delay", "900").is_err());
+    // A question asked before a reconnection is not answered after it.
+    let old = serde_json::to_value(app.plan(FORD, "bambi-mode", "on").unwrap()).unwrap();
+    disconnect(&app);
+    connect(&app, FORD);
+    assert!(app.write(old["id"].as_str().unwrap()).is_err());
+}
+
+#[test]
+fn a_write_is_held_back_when_the_vehicle_is_not_ready() {
+    let dir = Folder::new("held");
+    let app = app(&dir);
+    connect(&app, FORD);
+    for (fault, why) in [
+        (Fault::Moving, "moving"),
+        (Fault::IgnitionOff, "ignition"),
+        (Fault::ChangedElsewhere, "has changed"),
+    ] {
+        app.fault(fault).unwrap();
+        let (outcome, change) = write(&app, "bambi-mode", "off");
+        let text = outcome["text"].as_str().unwrap();
+        assert!(text.starts_with("Nothing was written."), "{text}");
+        assert!(text.contains(why), "{text}");
+        assert!(change.is_null());
+    }
+}
+
+#[test]
+fn what_the_module_holds_decides_the_outcome() {
+    let dir = Folder::new("outcome");
+    let app = app(&dir);
+    connect(&app, FORD);
+    for (fault, status, says) in [
+        (Fault::Refuse, "unchanged", "refused"),
+        (Fault::Ignored, "unchanged", "did not keep it"),
+        (Fault::Garbled, "mismatch", "Restore the original"),
+    ] {
+        app.fault(fault).unwrap();
+        let (outcome, change) = write(&app, "bambi-mode", "off");
+        assert_eq!(outcome["ok"], false);
+        assert_eq!(change["status"], status);
+        assert!(
+            change["detail"].as_str().unwrap().contains(says),
+            "{change}"
+        );
+        if status == "unchanged" {
+            assert_eq!(setting(&app, "bambi-mode")["current"], "on");
+            assert!(app.restore(FORD, change["id"].as_str().unwrap()).is_err());
+        }
+    }
+    app.fault(Fault::None).unwrap();
+    let garbled = page(&app, FORD)["changes"][0].clone();
+    let (outcome, back) = restore(&app, &garbled);
+    assert_eq!(outcome["ok"], true, "{outcome}");
+    assert_eq!(back["read_back"], garbled["old_data"], "the whole block");
+    assert_eq!(setting(&app, "bambi-mode")["current"], "on");
+}
+
+#[test]
+fn a_lost_connection_leaves_the_change_open_until_the_next_one() {
+    for (fault, status, now) in [
+        (Fault::DropBefore, "unchanged", "on"),
+        (Fault::DropAfter, "verified", "off"),
+    ] {
+        let dir = Folder::new(status);
+        let app = app(&dir);
+        connect(&app, FORD);
+        app.fault(fault).unwrap();
+        let plan = serde_json::to_value(app.plan(FORD, "bambi-mode", "off").unwrap()).unwrap();
+        app.write(plan["id"].as_str().unwrap()).unwrap();
+        let c = until(&app, "the loss", |c| c["phase"] == "lost");
+        assert!(c["outcome"]["text"].as_str().unwrap().contains("not known"));
+        let change = page(&app, FORD)["changes"][0].clone();
+        assert_eq!(change["status"], "unknown");
+        assert!(app.restore(FORD, change["id"].as_str().unwrap()).is_err());
+        assert_eq!(
+            setting(&app, "bambi-mode")["writable"],
+            false,
+            "not connected"
+        );
+        app.fault(Fault::None).unwrap();
+        connect(&app, FORD);
+        let change = page(&app, FORD)["changes"][0].clone();
+        assert_eq!(change["status"], status);
+        assert_eq!(setting(&app, "bambi-mode")["current"], now);
+    }
+}
+
+#[test]
+fn a_restore_never_takes_a_later_change_with_it() {
+    let dir = Folder::new("later");
+    let app = app(&dir);
+    connect(&app, FORD);
+    // Written as asked, then changed again: only the later one can be put back.
+    let (_, first) = write(&app, "bambi-mode", "off");
+    let (_, second) = write(&app, "bambi-mode", "on");
+    let again = |c: &Value| app.restore(FORD, c["id"].as_str().unwrap()).err();
+    assert!(again(&first).unwrap().contains("already in place"));
+    let sizes = setting(&app, "tire-size")["choices"].clone();
+    let current = setting(&app, "tire-size")["current"].clone();
+    let others: Vec<&str> = sizes
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["key"] != current)
+        .map(|c| c["key"].as_str().unwrap())
+        .collect();
+    let (_, a) = write(&app, "tire-size", others[0]);
+    let (_, b) = write(&app, "tire-size", others[1]);
+    assert!(again(&a).unwrap().contains("changed again since"));
+    assert_eq!(again(&b), None);
+    // Garbled, then something else in the block changed: the saved block would undo that.
+    app.fault(Fault::Garbled).unwrap();
+    let (_, garbled) = write(&app, "bambi-mode", "off");
+    assert_eq!(garbled["status"], "mismatch");
+    assert_eq!(again(&garbled), None);
+    app.fault(Fault::None).unwrap();
+    let (_, other) = write(&app, "high-beam-memory", "on");
+    assert_eq!(other["status"], "verified", "{other}");
+    assert!(again(&garbled).unwrap().contains("changed again since"));
+    assert_eq!(second["status"], "verified");
+}
+
+#[test]
+fn a_restore_that_goes_wrong_can_be_put_right() {
+    let dir = Folder::new("wrong-restore");
+    let app = app(&dir);
+    connect(&app, FORD);
+    let (_, first) = write(&app, "bambi-mode", "off");
+    app.fault(Fault::Garbled).unwrap();
+    let (outcome, wrong) = restore(&app, &first);
+    assert_eq!(outcome["ok"], false);
+    assert_eq!(wrong["status"], "mismatch");
+    app.fault(Fault::None).unwrap();
+    let (outcome, right) = restore(&app, &wrong);
+    assert_eq!(outcome["ok"], true, "{outcome}");
+    assert_eq!(right["read_back"], first["old_data"]);
+    let changes = page(&app, FORD)["changes"].clone();
+    for c in &changes.as_array().unwrap()[1..] {
+        assert_eq!(c["restored_by"], right["id"], "{c}");
+    }
+}
+
+#[test]
+fn from_another_device_only_the_named_adapter_gets_the_token() {
+    let dir = Folder::new("address");
+    let app = app(&dir);
+    for address in ["relay:192.0.2.1/pixel-obd", "serial:/dev/ttyS9", "replay:x"] {
+        assert!(
+            app.connect(FORD, false, false, Some(address)).is_err(),
+            "{address}"
+        );
+    }
+    assert!(connection(&app).is_null());
+}
+
+/// Notes every line that goes to the adapter.
+struct Spy(SimTransport, Arc<Mutex<Vec<String>>>);
+
+impl Transport for Spy {
+    fn write(&mut self, line: &Approved) -> std::io::Result<()> {
+        lock(&self.1).push(line.text().to_string());
+        self.0.write(line)
+    }
+    fn read(&mut self, buf: &mut [u8], timeout: Duration) -> std::io::Result<usize> {
+        self.0.read(buf, timeout)
+    }
+    fn describe(&self) -> String {
+        "spy".into()
+    }
+    fn simulated(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn nothing_is_asked_on_a_network_whose_speed_is_not_known() {
+    let dir = Folder::new("silent");
+    let (mut v, m, mut plan) = planned(&dir.0);
+    let sim = Arc::new(Mutex::new(SimVehicle::new(&v.profile, &m)));
+    // The cluster's network runs at 500000, which this profile does not give.
+    let ms = v.profile.buses.iter_mut().find(|b| b.id == "ms").unwrap();
+    ms.bauds = vec![125_000, 125_000];
+    plan.request = 0x720;
+    plan.did = 0xDE00;
+    let lines: Arc<Mutex<Vec<String>>> = Arc::default();
+    let spy = Spy(
+        SimTransport::new(Arc::clone(&sim), Duration::ZERO),
+        Arc::clone(&lines),
+    );
+    let (_, outcome) = run(&dir.0, &v, m, plan, Box::new(spy));
+    assert!(outcome.contains("did not answer"), "{outcome}");
+    assert!(lock(&sim).writes.is_empty());
+    let lines = lock(&lines);
+    let listening = lines.iter().position(|l| l == "STP53").unwrap();
+    let back = lines[listening..]
+        .iter()
+        .position(|l| l == "STP33")
+        .unwrap();
+    for l in &lines[listening..listening + back] {
+        assert!(
+            l.trim().is_empty() || l.starts_with("AT") || l.starts_with("ST"),
+            "{l}"
+        );
+    }
+}
+
+/// The simulated vehicle behind a transport that does not say it is simulated, as a real adapter
+/// does not.
+struct Undeclared(SimTransport);
+
+impl Transport for Undeclared {
+    fn write(&mut self, line: &Approved) -> std::io::Result<()> {
+        self.0.write(line)
+    }
+    fn read(&mut self, buf: &mut [u8], timeout: Duration) -> std::io::Result<usize> {
+        self.0.read(buf, timeout)
+    }
+    fn describe(&self) -> String {
+        "undeclared".into()
+    }
+}
+
+/// The Ford, what its demo reads say, and a plan to turn a setting off.
+fn planned(state: &Path) -> (Vehicle, Merged, Plan) {
+    let (vehicles, _) = vt_dash::vehicle::load(&demo(), state).unwrap();
+    let v = vehicles.into_iter().find(|v| v.id == FORD).unwrap();
+    let mut m = Merged::new(&v.profile);
+    for r in &v.reads {
+        m.absorb(&r.snapshot);
+    }
+    let mut settings = vt_dash::f150::settings(&v, &m);
+    permit(&mut settings, FORD, Connection::Simulated);
+    let s = settings.iter().find(|s| s.id == "bambi-mode").unwrap();
+    let plan = Plan::change_to(
+        "p1".into(),
+        "2026-04-01T00:00:00Z".into(),
+        FORD,
+        s,
+        "off",
+        &m,
+    );
+    (v, m, plan.unwrap())
+}
+
+fn run_plan(state: &Path, declared: bool) -> (Arc<Mutex<SimVehicle>>, Arc<Store>) {
+    let (v, m, plan) = planned(state);
+    let sim = Arc::new(Mutex::new(SimVehicle::new(&v.profile, &m)));
+    let behind = SimTransport::new(Arc::clone(&sim), Duration::ZERO);
+    let transport: Box<dyn Transport + Send> = if declared {
+        Box::new(behind)
+    } else {
+        Box::new(Undeclared(behind))
+    };
+    (sim, run(state, &v, m, plan, transport).0)
+}
+
+/// Connects through the transport, sends the plan and waits for its outcome.
+fn run(
+    state: &Path,
+    v: &Vehicle,
+    m: Merged,
+    plan: Plan,
+    transport: Box<dyn Transport + Send>,
+) -> (Arc<Store>, String) {
+    let store = Arc::new(Store::open(&state.join(FORD)).unwrap());
+    let bench = Bench {
+        profile: v.profile.clone(),
+        merged: Arc::new(Mutex::new(m)),
+        store: Arc::clone(&store),
+        reads: None,
+        read_list: Arc::default(),
+        revision: Arc::default(),
+        interval: Duration::from_millis(5),
+        options: vt_probe::Options {
+            listen: Duration::from_millis(60),
+            ..Default::default()
+        },
+    };
+    let session = Session::start(
+        FORD,
+        None,
+        Box::new(move || Ok(transport as Box<dyn Transport>)),
+        bench,
+    );
+    let start = Instant::now();
+    let wait = |done: &dyn Fn() -> bool| {
+        while !done() {
+            assert!(start.elapsed() < Duration::from_secs(6));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    wait(&|| lock(&session.shared).phase == Phase::Live);
+    session.send(Command::Write(Box::new(plan))).unwrap();
+    wait(&|| lock(&session.shared).outcome.is_some());
+    let text = lock(&session.shared).outcome.clone().unwrap().text;
+    (store, text)
+}
+
+#[test]
+fn a_line_cut_short_by_a_crash_does_not_spoil_the_next() {
+    use std::io::Write;
+    let dir = Folder::new("torn");
+    let (_, store) = run_plan(&dir.0, true);
+    let whole = store.changes();
+    drop(store);
+    let folder = dir.0.join(FORD);
+    for file in ["changes.jsonl", "voltage.jsonl"] {
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(folder.join(file))
+            .unwrap();
+        f.write_all("{\"id\":\"half ".as_bytes()).unwrap();
+        f.write_all(&"°".as_bytes()[..1]).unwrap();
+    }
+    let store = Store::open(&folder).unwrap();
+    assert_eq!(store.changes(), whole);
+    let mut next = whole[0].clone();
+    next.id = "next".into();
+    store.record(&next).unwrap();
+    let again = Store::open(&folder).unwrap();
+    assert_eq!(again.changes().len(), whole.len() + 1);
+}
+
+#[test]
+fn an_unproven_write_never_reaches_an_adapter_that_is_not_simulated() {
+    let dir = Folder::new("unproven");
+    let (sim, store) = run_plan(&dir.0, false);
+    assert!(lock(&sim).writes.is_empty());
+    let c = &store.changes()[0];
+    assert_eq!(c.status, Status::Unchanged);
+    assert!(c.detail.contains("held it back"), "{}", c.detail);
+}
+
+#[test]
+fn the_original_is_on_disk_and_the_record_survives_a_restart() {
+    let dir = Folder::new("disk");
+    let (sim, store) = run_plan(&dir.0, true);
+    assert_eq!(lock(&sim).writes.len(), 1);
+    let change = store.changes()[0].clone();
+    assert_eq!(change.status, Status::Verified);
+    let backup = dir.0.join(FORD).join(change.backup.as_ref().unwrap());
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(backup).unwrap()).unwrap();
+    assert_eq!(saved["data_hex"], change.old_data.as_str());
+    // A second start knows the change and shows the block as it was left.
+    let journal = dir.0.join(FORD).join("changes.jsonl");
+    let text = std::fs::read_to_string(&journal).unwrap();
+    assert_eq!(text.lines().count(), 2, "before it went out, and after");
+    let app = app(&dir);
+    assert_eq!(page(&app, FORD)["changes"][0]["status"], "verified");
+    assert_eq!(setting(&app, "bambi-mode")["current"], "off");
+    // Stopped mid-write: the first record alone, and a second cut short.
+    let first = text.lines().next().unwrap();
+    std::fs::write(&journal, format!("{first}\n{{\"id\":")).unwrap();
+    let reopened = Store::open(&dir.0.join(FORD)).unwrap();
+    assert_eq!(reopened.changes()[0].status, Status::Unknown);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_api_answers_only_who_it_should() {
+    let dir = Folder::new("web");
+    let app = Arc::new(app(&dir));
+    let serve = async |access: Access| {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = l.local_addr().unwrap();
+        let r = router(Arc::clone(&app), access);
+        tokio::spawn(async move { axum::serve(l, r).await });
+        at
+    };
+    let ask = |at: std::net::SocketAddr, line: &str, headers: &str, body: &str| -> String {
+        let mut s = std::net::TcpStream::connect(at).unwrap();
+        write!(
+            s,
+            "{line} HTTP/1.1\r\n{headers}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut out = String::new();
+        s.read_to_string(&mut out).unwrap();
+        out
+    };
+    let status = |r: &str| r.split(' ').nth(1).unwrap().to_string();
+    let here = serve(Access::ThisComputer).await;
+    let page = ask(here, "GET /", "Host: localhost\r\n", "");
+    assert_eq!(status(&page), "200");
+    assert!(
+        page.to_lowercase()
+            .contains("content-security-policy: default-src 'self'")
+    );
+    let live = "GET /api/live";
+    assert_eq!(
+        status(&ask(here, live, "Host: 127.0.0.1:7320\r\n", "")),
+        "200"
+    );
+    assert_eq!(
+        status(&ask(here, live, "Host: elsewhere.example\r\n", "")),
+        "403"
+    );
+    let end = "POST /api/disconnect";
+    assert_eq!(status(&ask(here, end, "Host: localhost\r\n", "")), "403");
+    assert_eq!(
+        status(&ask(here, end, "Host: localhost\r\nX-VT-Dash: 1\r\n", "")),
+        "200"
+    );
+    let bad = r#"{"vehicle":"ford-f150-2016","setting":"bambi-mode","choice":"off"}"#;
+    let r = ask(
+        here,
+        "POST /api/plan",
+        "Host: localhost\r\nX-VT-Dash: 1\r\n",
+        bad,
+    );
+    assert_eq!(status(&r), "409");
+    assert!(r.contains("simulated vehicle"), "says why: {r}");
+    let wide = serve(Access::Key("0123456789abcdef".into())).await;
+    assert_eq!(status(&ask(wide, live, "Host: phone\r\n", "")), "401");
+    assert_eq!(
+        status(&ask(
+            wide,
+            live,
+            "Host: phone\r\nX-VT-Key: 0123456789abcdeF\r\n",
+            ""
+        )),
+        "401"
+    );
+    assert_eq!(
+        status(&ask(
+            wide,
+            live,
+            "Host: phone\r\nX-VT-Key: 0123456789abcdef\r\n",
+            ""
+        )),
+        "200"
+    );
+}
