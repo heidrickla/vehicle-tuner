@@ -849,6 +849,9 @@ fn run(
     session.send(Command::Write(Box::new(plan), grant)).unwrap();
     wait(&|| lock(&session.shared).outcome.is_some());
     let text = lock(&session.shared).outcome.clone().unwrap().text;
+    // Its thread writes the voltage history, which a test may be about to change.
+    session.close();
+    wait(&|| session.ended());
     (store, text)
 }
 

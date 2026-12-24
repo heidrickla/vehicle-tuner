@@ -170,8 +170,12 @@ class RelayClientTest {
     fun a_second_start_opens_no_second_link() {
         val c = start()
         c.start()
-        relay.accept().recvType(FrameType.HELLO)
-        assertTrue(relay.noDialWithin(500))
+        // Held until the end: once unreachable, the socket may be collected, which closes it and
+        // makes the client dial again.
+        relay.accept().use { peer ->
+            peer.recvType(FrameType.HELLO)
+            assertTrue(relay.noDialWithin(500))
+        }
     }
 
     @Test
