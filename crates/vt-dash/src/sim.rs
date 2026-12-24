@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use vt_diag::profile::Profile;
 use vt_link::elm::parse_frame;
-use vt_link::guard::{EXTENDED_SESSION, MAX_REQUEST_BYTES};
+use vt_link::guard::{
+    CONFIGURATION_SEED, EXTENDED_SESSION, MAX_REQUEST_BYTES, configuration_key, unlocks,
+};
 use vt_link::isotp::reassemble;
 use vt_link::replay::{from_hex, to_hex};
 use vt_link::{Approved, Transport};
@@ -26,6 +28,8 @@ pub enum Fault {
     IgnitionOff,
     /// The module does not open the session a write needs.
     NoSession,
+    /// The module does not take the key that unlocks it.
+    WrongKey,
     /// The module refuses the write.
     Refuse,
     /// The module says yes and keeps the old value.
@@ -69,6 +73,8 @@ struct Module {
     codes: Vec<[u8; 4]>,
     /// Its last request in the extended session.
     extended: Option<Instant>,
+    /// Whether it took a key in that session.
+    unlocked: bool,
 }
 
 /// The vehicle. It outlives a connection, as a real one does.
@@ -91,6 +97,9 @@ const SLOW: Duration = Duration::from_millis(700);
 
 /// How long the extended session lasts without a request.
 const SESSION_ENDS: Duration = Duration::from_secs(5);
+
+/// The seed every locked module gives.
+const SEED: [u8; 3] = [0x1F, 0x7C, 0x69];
 
 /// The PIDs a vehicle with no saved PID list is given.
 const DEFAULT_PIDS: &[u8] = &[
@@ -130,6 +139,7 @@ impl SimVehicle {
                     blocks: m.blocks.clone(),
                     codes,
                     extended: None,
+                    unlocked: false,
                 },
             );
         }
@@ -143,6 +153,7 @@ impl SimVehicle {
                 blocks: BTreeMap::new(),
                 codes: Vec::new(),
                 extended: None,
+                unlocked: false,
             });
         SimVehicle {
             modules,
@@ -244,6 +255,7 @@ impl SimVehicle {
             .extended
             .filter(|t| t.elapsed() < SESSION_ENDS)
             .map(|_| Instant::now());
+        module.unlocked &= module.extended.is_some();
         match r {
             [0x09, 0x02] => {
                 let mut out = vec![0x49, 0x02, 0x01];
@@ -300,6 +312,21 @@ impl SimVehicle {
             }
             // As the F-150's body computer did (2026-12-23).
             [0x2E, ..] if module.extended.is_none() => refuse(0x7F),
+            [0x27, ..] if module.extended.is_none() || !unlocks(request) => refuse(0x7F),
+            r if r == CONFIGURATION_SEED => {
+                let seed = if module.unlocked { [0; 3] } else { SEED };
+                Some([&[0x67, 0x03][..], &seed].concat())
+            }
+            [0x27, 0x04, key @ ..] => {
+                let right = configuration_key(request, SEED).is_some_and(|k| k == key);
+                if !right || self.fault == Fault::WrongKey {
+                    return refuse(0x35);
+                }
+                module.unlocked = true;
+                Some(vec![0x67, 0x04])
+            }
+            // As its instrument cluster did, and its steering column (2026-12-24 UTC).
+            [0x2E, ..] if unlocks(request) && !module.unlocked => refuse(0x33),
             [0x2E, hi, lo, data @ ..] => {
                 let did = u16::from_be_bytes([*hi, *lo]);
                 let Some(block) = module.blocks.get_mut(&did) else {

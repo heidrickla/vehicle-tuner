@@ -69,6 +69,7 @@ On the owner's truck that leaves 954 of 1232 open. The rest of the steering colu
 | its speed reads 0 | a speed, or no answer |
 | the block is read again | it no longer holds what the page showed |
 | the module's extended session is opened (`10 03`) | it refuses, or does not answer |
+| the module is unlocked, where it wants that and its key is known (`27 03`, `27 04`; [core.md](core.md#read-only-guard)) | it does not take the key |
 | the block is saved to `backups/` and the change to `changes.jsonl`, on the disk | either fails |
 | the block is written (0x2E) | the guard ([core.md](core.md#read-only-guard)): another VIN, a locked module, a block not just read, or a change outside the setting's own digits |
 | the block is read back, and what it holds decides the outcome; after a write with no final answer it is read for up to 3 seconds, as the module may still be storing it | |
@@ -101,7 +102,7 @@ Every other setting takes the same steps and has not been written to the truck f
 
 | If | Then |
 |---|---|
-| the module refuses it | nothing changed. `securityAccessDenied` (33) means it wants a key, which the guard never sends, so that module's settings cannot be changed from here |
+| the module refuses it | nothing changed. `securityAccessDenied` (33) means it wants a key this tool does not have. On 2026-12-23 the steering column (724) and the instrument cluster (720) answered so; the key for 720 has been added since |
 | the module does not open the session | nothing was written |
 | the adapter could not send the rest of the message, or the module did not answer | the read-back says which value it holds |
 | the connection drops, or the adapter stops answering | connect again: the block is read and the change settled |

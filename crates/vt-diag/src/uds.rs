@@ -1,9 +1,9 @@
 //! UDS reads, 0x22 ReadDataByIdentifier and 0x19 ReadDTCInformation, and the one write, 0x2E
-//! WriteDataByIdentifier, with the extended session some modules want for it. The guard holds both
-//! back until a grant opens a block of the module.
+//! WriteDataByIdentifier, with the extended session and the unlock some modules want for it. The
+//! guard holds all three back until a grant opens a block of the module.
 
 use crate::response::{DiagError, Read, read_with, request, request_write};
-use vt_link::guard::EXTENDED_SESSION;
+use vt_link::guard::{CONFIGURATION_KEY, CONFIGURATION_SEED, EXTENDED_SESSION};
 use vt_link::{Link, Transport};
 
 pub const READ_DATA_BY_IDENTIFIER: u8 = 0x22;
@@ -24,6 +24,25 @@ pub fn read_did<T: Transport>(link: &mut Link<T>, did: u16) -> Result<Read<Vec<u
 pub fn extended_session<T: Transport>(link: &mut Link<T>) -> Result<Read<()>, DiagError> {
     let outcome = request_write(link, &EXTENDED_SESSION)?;
     read_with(&EXTENDED_SESSION, outcome, 2, |_| Ok(()))
+}
+
+/// Asks the module for the seed of its configuration unlock. All zeros means it is unlocked.
+pub fn configuration_seed<T: Transport>(link: &mut Link<T>) -> Result<Read<[u8; 3]>, DiagError> {
+    let outcome = request_write(link, &CONFIGURATION_SEED)?;
+    read_with(&CONFIGURATION_SEED, outcome, 2, |rest| {
+        rest.try_into().map_err(|_| "a seed of another length")
+    })
+}
+
+/// Answers the seed. The unlock ends with the extended session.
+pub fn configuration_key<T: Transport>(
+    link: &mut Link<T>,
+    key: [u8; 3],
+) -> Result<Read<()>, DiagError> {
+    let [a, b, c] = key;
+    let payload = [CONFIGURATION_SEED[0], CONFIGURATION_KEY, a, b, c];
+    let outcome = request_write(link, &payload)?;
+    read_with(&payload, outcome, 2, |_| Ok(()))
 }
 
 /// Writes one DID; `Read::Value(())` is the module's `6E <DID>`, which says it took the data and

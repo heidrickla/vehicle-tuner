@@ -8,7 +8,7 @@
 //! [`WriteGrant`]: the vehicle and the digits of its blocks that may change. The guard holds each
 //! write against the VIN and the block it saw read itself, so nothing else can move.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// Adapter commands taken as they are, after spaces are removed and letters uppercased.
@@ -158,6 +158,53 @@ const WRITE_DATA_BY_IDENTIFIER: u8 = 0x2E;
 /// The one session request there is: DiagnosticSessionControl, extendedDiagnosticSession.
 pub const EXTENDED_SESSION: [u8; 2] = [0x10, 0x03];
 
+const SECURITY_ACCESS: u8 = 0x27;
+
+/// Asks a module for the seed of its configuration unlock (level 3).
+pub const CONFIGURATION_SEED: [u8; 2] = [SECURITY_ACCESS, 0x03];
+
+/// The sub-function that answers that seed with a key.
+pub const CONFIGURATION_KEY: u8 = 0x04;
+
+/// The modules that take a configuration write only once unlocked, by request ID, with the secret
+/// their key is made from (docs/map/protocol.md, 3). None of [`LOCKED_MODULES`] belongs here.
+const UNLOCKS: &[(u16, [u8; 5])] = &[(0x720, [0x00, 0x00, 0x4E, 0x65, 0x6F])];
+
+/// Whether a module wants the configuration unlock and its key is known.
+pub fn unlocks(request: u16) -> bool {
+    secret(request).is_some()
+}
+
+fn secret(request: u16) -> Option<[u8; 5]> {
+    UNLOCKS.iter().find(|(r, _)| *r == request).map(|(_, s)| *s)
+}
+
+/// The key a module at `request` expects for a seed, if its secret is known.
+pub fn configuration_key(request: u16, seed: [u8; 3]) -> Option<[u8; 3]> {
+    secret(request).map(|s| ford_key(seed, s))
+}
+
+/// Ford's three-byte key: the seed, then the secret, each byte lowest bit first, clocked through
+/// a 24-bit Galois shift register whose last state is dealt out in another order.
+fn ford_key(seed: [u8; 3], secret: [u8; 5]) -> [u8; 3] {
+    let mut state: u32 = 0x00C5_41A9;
+    for byte in seed.iter().chain(&secret) {
+        for bit in 0..8 {
+            let feedback = (state ^ u32::from(byte >> bit)) & 1;
+            state >>= 1;
+            if feedback == 1 {
+                state ^= 0x0090_9028;
+            }
+        }
+    }
+    let nibble = |n: u32| ((state >> (4 * n)) & 0xF) as u8;
+    [
+        nibble(2) << 4 | nibble(1),
+        nibble(3) << 4 | nibble(5),
+        nibble(0) << 4 | nibble(4),
+    ]
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Argument {
     /// Three hex digits, an 11-bit CAN ID.
@@ -259,6 +306,12 @@ pub enum Refusal {
     },
     /// A write before the adapter was told which module to send to.
     NoHeader,
+    /// An unlock of a module whose key is not known.
+    NoKey(u16),
+    /// A key that does not answer the seed the module just gave.
+    WrongKey(u16),
+    /// The module refused a key on this link, so it is not sent another.
+    KeyRefused(u16),
 }
 
 impl fmt::Display for Refusal {
@@ -299,6 +352,17 @@ impl fmt::Display for Refusal {
                 "block {did:04X} of module {request:03X} was not read just before"
             ),
             Refusal::NoHeader => write!(f, "write before ATSH named a module"),
+            Refusal::NoKey(request) => {
+                write!(f, "no unlock key is known for module {request:03X}")
+            }
+            Refusal::WrongKey(request) => write!(
+                f,
+                "the key does not answer the seed module {request:03X} just gave"
+            ),
+            Refusal::KeyRefused(request) => write!(
+                f,
+                "module {request:03X} refused the unlock key, and it is not sent again on this connection"
+            ),
         }
     }
 }
@@ -317,6 +381,9 @@ pub struct ReadOnlyGuard {
     /// The VIN the vehicle last gave, and the as-built block last read, by module and DID.
     vin: Option<String>,
     block: Option<(u16, u16, Vec<u8>)>,
+    /// The seed a module last gave, until its key is sent, and the modules that refused a key.
+    seed: Option<(u16, [u8; 3])>,
+    key_refused: BTreeSet<u16>,
     auto_formatting: bool,
     silent: bool,
     /// The adapter splits a request longer than one frame.
@@ -346,9 +413,12 @@ impl ReadOnlyGuard {
         if payload.first() == Some(&READ_DATA_BY_IDENTIFIER) {
             self.block = None;
         }
+        if payload == CONFIGURATION_SEED {
+            self.seed = None;
+        }
     }
 
-    /// Takes the VIN or the as-built block out of the answer to a request.
+    /// Takes the VIN, the as-built block or the seed out of the answer to a request.
     pub(crate) fn answered(&mut self, payload: &[u8], message: &[u8]) {
         match (payload, message) {
             // The count byte before the VIN may be missing.
@@ -363,6 +433,13 @@ impl ReadOnlyGuard {
             {
                 let did = u16::from_be_bytes([hi, lo]);
                 self.block = self.header.map(|request| (request, did, data.to_vec()));
+            }
+            (p, &[0x67, 0x03, a, b, c]) if p == CONFIGURATION_SEED => {
+                self.seed = self.header.map(|request| (request, [a, b, c]));
+            }
+            // Invalid key, too many attempts, wait before the next.
+            ([SECURITY_ACCESS, ..], [0x7F, SECURITY_ACCESS, 0x35..=0x37]) => {
+                self.key_refused.extend(self.header);
             }
             _ => {}
         }
@@ -395,6 +472,10 @@ impl ReadOnlyGuard {
             // Each write needs a read of its own before it.
             self.block = None;
         }
+        if payload.starts_with(&[SECURITY_ACCESS, CONFIGURATION_KEY]) {
+            // Each key needs a seed of its own.
+            self.seed = None;
+        }
         let text = crate::replay::to_hex(payload);
         let mut bytes = text.clone().into_bytes();
         bytes.push(b'\r');
@@ -403,7 +484,8 @@ impl ReadOnlyGuard {
 
     /// Whether a write may go: `2E <as-built DID> <data>` to the module the last ATSH named, on the
     /// grant's vehicle, changing only digits the grant opens in the block as it was just read; and
-    /// the extended session, to a module the grant opens a block of.
+    /// the extended session and, where its key is known, the configuration unlock, to a module the
+    /// grant opens a block of.
     pub(crate) fn check_write(&self, payload: &[u8]) -> Result<(), Refusal> {
         if self.monitoring {
             return Err(Refusal::Monitoring);
@@ -417,7 +499,8 @@ impl ReadOnlyGuard {
         }
         let grant = self.grant.as_ref();
         let right_vehicle = grant.is_some_and(|g| self.vin.as_ref() == Some(&g.vin));
-        if payload == EXTENDED_SESSION {
+        let unlock = payload.first() == Some(&SECURITY_ACCESS);
+        if payload == EXTENDED_SESSION || unlock {
             return if !grant.is_some_and(|g| g.opens_module(request)) {
                 Err(Refusal::Service {
                     sid: payload[0],
@@ -425,6 +508,8 @@ impl ReadOnlyGuard {
                 })
             } else if !right_vehicle {
                 Err(Refusal::OtherVehicle)
+            } else if unlock {
+                self.check_unlock(request, payload)
             } else {
                 Ok(())
             };
@@ -466,6 +551,30 @@ impl ReadOnlyGuard {
         };
         if !grant.covers(request, did, held, &payload[3..]) {
             return Err(Refusal::OutsideGrant { request, did });
+        }
+        Ok(())
+    }
+
+    /// The unlock's two steps: `27 03` for a seed, then `27 04` with the one key that answers it.
+    fn check_unlock(&self, request: u16, payload: &[u8]) -> Result<(), Refusal> {
+        if !unlocks(request) {
+            return Err(Refusal::NoKey(request));
+        }
+        if self.key_refused.contains(&request) {
+            return Err(Refusal::KeyRefused(request));
+        }
+        if payload == CONFIGURATION_SEED {
+            return Ok(());
+        }
+        let &[SECURITY_ACCESS, CONFIGURATION_KEY, a, b, c] = payload else {
+            return Err(Refusal::Form {
+                sid: SECURITY_ACCESS,
+                reason: "only the configuration unlock (03 and 04) may be sent",
+            });
+        };
+        let seed = self.seed.filter(|(r, _)| *r == request).map(|(_, s)| s);
+        if seed.and_then(|s| configuration_key(request, s)) != Some([a, b, c]) {
+            return Err(Refusal::WrongKey(request));
         }
         Ok(())
     }
@@ -537,6 +646,7 @@ impl ReadOnlyGuard {
                 self.grant = None;
                 self.vin = None;
                 self.block = None;
+                self.seed = None;
                 None
             }
             "ATCAF1" => Some(Widen::AutoFormatting),
@@ -981,6 +1091,108 @@ mod tests {
             g.approve_write(&EXTENDED_SESSION),
             Err(Refusal::OtherVehicle)
         );
+    }
+
+    #[test]
+    fn the_key_matches_the_published_example() {
+        let secret = [0x00, 0x00, 0xFA, 0x5F, 0xC0];
+        assert_eq!(ford_key([0x1F, 0x7C, 0x69], secret), [0x9A, 0x64, 0xCE]);
+    }
+
+    /// Ready to write DE00 of the instrument cluster.
+    fn cluster() -> ReadOnlyGuard {
+        let mut grant = WriteGrant::new(FORD, VIN).unwrap();
+        grant.open_digit(0x720, 0xDE00, 0, 0xF);
+        grant.open_digit(0x724, 0xDE00, 0, 0xF);
+        let mut g = granted();
+        g.grant(Some(grant));
+        send(&mut g, "ATSH720");
+        g
+    }
+
+    fn seed(g: &mut ReadOnlyGuard, seed: [u8; 3]) {
+        g.approve_write(&CONFIGURATION_SEED).unwrap();
+        g.asking(&CONFIGURATION_SEED);
+        g.answered(&CONFIGURATION_SEED, &[&[0x67, 0x03][..], &seed].concat());
+    }
+
+    fn key(k: [u8; 3]) -> Vec<u8> {
+        [&[0x27, 0x04][..], &k].concat()
+    }
+
+    #[test]
+    fn an_unlock_takes_one_key_for_each_seed() {
+        let s = [0x12, 0x34, 0x56];
+        let right = configuration_key(0x720, s).unwrap();
+        let mut g = cluster();
+        let wrong = Err(Refusal::WrongKey(0x720));
+        assert_eq!(g.approve_write(&key(right)), wrong, "no seed yet");
+        seed(&mut g, s);
+        assert_eq!(g.approve_write(&key([0; 3])), wrong);
+        assert!(g.approve_write(&key(right)).is_ok());
+        assert_eq!(g.approve_write(&key(right)), wrong, "one seed, one key");
+        // A seed asked for and not answered leaves none.
+        seed(&mut g, s);
+        g.asking(&CONFIGURATION_SEED);
+        assert_eq!(g.approve_write(&key(right)), wrong);
+        // Another level, and a longer key.
+        seed(&mut g, s);
+        for other in [&[0x27, 0x01][..], &[0x27, 0x02, 1, 2, 3], &[0x27, 0x04]] {
+            assert!(matches!(
+                g.approve_write(other),
+                Err(Refusal::Form { sid: 0x27, .. })
+            ));
+        }
+        assert!(matches!(
+            refused(&mut g, "2703"),
+            Refusal::Service { sid: 0x27, .. }
+        ));
+        vin(&mut g, "1FTEW1CP4GKF12346");
+        assert_eq!(
+            g.approve_write(&CONFIGURATION_SEED),
+            Err(Refusal::OtherVehicle)
+        );
+    }
+
+    #[test]
+    fn a_refused_key_is_the_last_one_sent() {
+        for nrc in [0x35, 0x36, 0x37] {
+            let mut g = cluster();
+            seed(&mut g, [1, 2, 3]);
+            let k = key(configuration_key(0x720, [1, 2, 3]).unwrap());
+            g.approve_write(&k).unwrap();
+            g.answered(&k, &[0x7F, 0x27, nrc]);
+            assert_eq!(
+                g.approve_write(&CONFIGURATION_SEED),
+                Err(Refusal::KeyRefused(0x720))
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_granted_module_with_a_known_key_unlocks() {
+        assert!(UNLOCKS.iter().all(|(r, _)| locked_module(*r).is_none()));
+        let mut g = cluster();
+        send(&mut g, "ATSH724");
+        assert_eq!(
+            g.approve_write(&CONFIGURATION_SEED),
+            Err(Refusal::NoKey(0x724))
+        );
+        // Granted for the body computer only.
+        let mut g = granted();
+        send(&mut g, "ATSH720");
+        assert!(matches!(
+            g.approve_write(&CONFIGURATION_SEED),
+            Err(Refusal::Service { sid: 0x27, .. })
+        ));
+        for (module, _) in LOCKED_MODULES {
+            let mut g = cluster();
+            send(&mut g, &format!("ATSH{module:03X}"));
+            assert_eq!(
+                g.approve_write(&CONFIGURATION_SEED),
+                Err(Refusal::LockedModule(*module))
+            );
+        }
     }
 
     #[test]

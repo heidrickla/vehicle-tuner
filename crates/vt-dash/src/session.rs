@@ -3,8 +3,8 @@
 //! state the web layer shows.
 //!
 //! A write checks that the vehicle is the right one, that it stands still and that the block still
-//! holds what the page showed, opens the module's extended session where it wants one, saves the
-//! block, records the write, sends it, and reads the block back. What the module holds afterwards
+//! holds what the page showed, opens the module's extended session, unlocks the module where it wants that and
+//! its key is known, saves the block, records the write, sends it, and reads the block back. What the module holds afterwards
 //! decides the outcome, not what it answered.
 
 use crate::plan::Plan;
@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use vt_diag::profile::Profile;
 use vt_diag::{DiagError, Read, identity, nrc, obd, pids, uds};
 use vt_link::elm::SPLIT_LONG_REQUESTS;
+use vt_link::guard::{configuration_key, unlocks};
 use vt_link::isotp::FrameError;
 use vt_link::replay::{from_hex, to_hex};
 use vt_link::{Link, LinkError, Reset, Target, Transport, WriteGrant};
@@ -277,7 +278,9 @@ fn unsent(e: &DiagError) -> &'static str {
 /// What a module's refusal means, and its name for whoever looks it up.
 fn refusal(code: u8) -> String {
     let why = match code {
-        0x33..=0x37 => "it wants a security unlock, which this tool never sends",
+        0x33 => "it wants a security unlock, and this tool has no key it takes",
+        0x35 => "it did not take the unlock key",
+        0x36 | 0x37 => "it takes no unlock key for now, after a wrong one",
         0x22 => "it says the conditions are not right for it now",
         0x7E | 0x7F => "it does not take this in the session it is in",
         0x31 => "it does not take this value or this block",
@@ -781,23 +784,17 @@ impl Worker {
             None => return refused(format!("The {} did not answer.", plan.module)),
         }
         self.say("Opening the session a write needs");
-        let why = match identity::twice(&mut self.link, uds::extended_session) {
-            Ok(Read::Value(())) => None,
-            Ok(Read::Negative(n)) => Some(refusal(n)),
-            Ok(Read::NoData | Read::PendingUnresolved) => Some("it did not answer".into()),
-            Err(DiagError::Link(LinkError::Refused { refusal, .. })) => {
-                return refused(format!("The tool held it back: {refusal}."));
-            }
-            Err(e) if identity::content_error(&self.link, &e) => {
-                Some("its answer made no sense".into())
-            }
-            Err(e) => return Err(plain(&e)),
-        };
-        if let Some(why) = why {
+        if let Err(why) = self.step(uds::extended_session)? {
             return refused(format!(
                 "The {} did not open the session a write needs: {why}.",
                 plan.module
             ));
+        }
+        if unlocks(plan.request) {
+            self.say("Unlocking the module");
+            if let Err(why) = self.unlock(plan.request)? {
+                return refused(format!("The {} did not unlock: {why}.", plan.module));
+            }
         }
         let mut change = plan.change();
         self.say("Saving the original value");
@@ -857,6 +854,40 @@ impl Worker {
             }
         }
         self.close_change(change)
+    }
+
+    /// One step towards a write, or why the module or the guard did not let it happen.
+    fn step<R>(
+        &mut self,
+        ask: impl FnMut(&mut Link<Box<dyn Transport>>) -> Result<Read<R>, DiagError>,
+    ) -> Result<Result<R, String>, Fatal> {
+        Ok(match identity::twice(&mut self.link, ask) {
+            Ok(Read::Value(v)) => Ok(v),
+            Ok(Read::Negative(n)) => Err(refusal(n)),
+            Ok(Read::NoData | Read::PendingUnresolved) => Err("it did not answer".into()),
+            Err(DiagError::Link(LinkError::Refused { refusal, .. })) => {
+                Err(format!("the tool held it back, as {refusal}"))
+            }
+            Err(e) if identity::content_error(&self.link, &e) => {
+                Err("its answer made no sense".into())
+            }
+            Err(e) => return Err(plain(&e)),
+        })
+    }
+
+    /// The configuration unlock, which lasts as long as the extended session.
+    fn unlock(&mut self, request: u16) -> Result<Result<(), String>, Fatal> {
+        let seed = match self.step(uds::configuration_seed)? {
+            Ok(seed) => seed,
+            Err(why) => return Ok(Err(why)),
+        };
+        if seed == [0; 3] {
+            return Ok(Ok(()));
+        }
+        match configuration_key(request, seed) {
+            Some(key) => self.step(|l| uds::configuration_key(l, key)),
+            None => Ok(Err("this tool has no key for it".into())),
+        }
     }
 
     /// What the block holds now decides what became of the write.

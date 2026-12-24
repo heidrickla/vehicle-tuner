@@ -596,7 +596,7 @@ fn another_modules_refusal_is_told_in_plain_words_and_changes_nothing() {
     for says in [
         "The Instrument cluster refused",
         "security unlock",
-        "never sends",
+        "no key it takes",
         "old value",
     ] {
         assert!(detail.contains(says), "{detail}");
@@ -713,6 +713,45 @@ fn a_write_the_module_wants_a_session_for_opens_it_first() {
     let opened = lines.iter().position(|l| l == "1003").unwrap();
     assert_eq!(lines[opened + 1], "STCSEGT1");
     assert!(lines[opened + 2].starts_with("2E"));
+}
+
+#[test]
+fn the_cluster_is_unlocked_before_a_write_to_it() {
+    let dir = Folder::new("unlock");
+    let (v, m, plan, grant) = planned(&dir.0, "digital-speed", "off");
+    assert_eq!(plan.request, 0x720);
+    let sim = Arc::new(Mutex::new(SimVehicle::new(&v.profile, &m)));
+    let lines: Arc<Mutex<Vec<String>>> = Arc::default();
+    let behind = SimTransport::new(Arc::clone(&sim), Duration::ZERO);
+    let spy = Spy(behind, Arc::clone(&lines));
+    let (store, outcome) = run(&dir.0, &v, m, plan, grant, Box::new(spy));
+    assert_eq!(store.changes()[0].status, Status::Verified, "{outcome}");
+    let lines = lock(&lines);
+    let opened = lines.iter().position(|l| l == "1003").unwrap();
+    assert_eq!(lines[opened + 1], "2703");
+    assert!(lines[opened + 2].starts_with("2704"));
+    assert_eq!(lines.iter().filter(|l| l.starts_with("27")).count(), 2);
+}
+
+#[test]
+fn a_key_the_module_refuses_means_nothing_is_written_and_no_second_try() {
+    let dir = Folder::new("wrong-key");
+    let app = app(&dir);
+    connect(&app, FORD);
+    app.fault(Fault::WrongKey).unwrap();
+    for says in ["did not take the unlock key", "not sent again"] {
+        let plan = serde_json::to_value(app.plan(FORD, "digital-speed", "off").unwrap()).unwrap();
+        app.write(plan["id"].as_str().unwrap()).unwrap();
+        let c = until(&app, "the refusal", |c| {
+            c["job"].is_null()
+                && c["outcome"]["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains(says))
+        });
+        let text = c["outcome"]["text"].as_str().unwrap();
+        assert!(text.starts_with("Nothing was written."), "{text}");
+    }
+    assert!(page(&app, FORD)["changes"].as_array().unwrap().is_empty());
 }
 
 #[test]
