@@ -66,7 +66,7 @@ Algorithm tables and secrets are described here, not reproduced.
 
 ### Which modules need a key to write as-built (2019 F-150, one tester)
 
-On this truck the BCM (726) took writes on 2026-12-23 with no key, in the extended session (`10 03`), and refused it in the default one with NRC 0x7F ([dashboard.md](../dashboard.md#the-first-write-to-a-real-vehicle)). The instrument cluster (720) and the steering column module (724) refused theirs with NRC 0x33, so both want a key.
+On this truck the BCM (726) took writes on 2026-12-23 with no key, in the extended session (`10 03`), and refused it in the default one with NRC 0x7F ([dashboard.md](../dashboard.md#the-first-write-to-a-real-vehicle)). The instrument cluster (720) and the steering column module (724) refused theirs with NRC 0x33, so both want a key. The cluster then took the level-3 key made with the 2019 secret (`27 03`, `27 04`, 3-byte seed) and three writes of DE00, so the sub-function numbers hold and the 2016 truck shares that secret. The steering column's secret is not known.
 
 | Module | Needs a key for a config write | Notes | Conf |
 |---|---|---|---|

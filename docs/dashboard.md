@@ -102,7 +102,7 @@ Every other setting takes the same steps and has not been written to the truck f
 
 | If | Then |
 |---|---|
-| the module refuses it | nothing changed. `securityAccessDenied` (33) means it wants a key this tool does not have. On 2026-12-23 the steering column (724) and the instrument cluster (720) answered so; the key for 720 has been added since |
+| the module refuses it | nothing changed. `securityAccessDenied` (33) means it wants a key this tool does not have. On 2026-12-23 the steering column (724) and the instrument cluster (720) answered so; with the key added, 720 took three changes that evening, each read back; no key is known for 724 |
 | the module does not open the session | nothing was written |
 | the adapter could not send the rest of the message, or the module did not answer | the read-back says which value it holds |
 | the connection drops, or the adapter stops answering | connect again: the block is read and the change settled |
