@@ -23,7 +23,7 @@
 | `crates/asbuilt` | the as-built map and the factory-file decoder |
 | `crates/console-proto` | the console-bridge relay's frame format, vendored from console-bridge ([its README](../crates/console-proto/README.md)) |
 | `android/` | the OBD Bridge app and its `relay-client` and `qr` modules |
-| `data/source/` | local inputs, reads and the as-built map (gitignored; [As-built data](../README.md#as-built-data)) |
+| `data/source/` | local inputs, reads and the as-built map (gitignored; [As-built data](usage.md#as-built-data)) |
 | `tools/install-phone-app.sh` | builds the app with its relay pairings and installs it over adb; `--unpaired` builds one with none |
 
 ## Build and gates

@@ -13,7 +13,7 @@
 
 | Option | Default |
 |---|---|
-| `--data` | `data/source`: vehicle profiles, `reads/`, the as-built map, `factory.ab` ([README](../README.md#as-built-data)) |
+| `--data` | `data/source`: vehicle profiles, `reads/`, the as-built map, `factory.ab` ([README](usage.md#as-built-data)) |
 | `--state` | `dashboard` inside the data folder: new reads, voltage history, backups, changes, the access key |
 | `--token-file` | the relay token, `~/.console-bridge/cli-token` |
 
@@ -98,7 +98,7 @@ Made on the F-150 on 2026-12-23, with the owner's yes: Headlight off delay to 30
 
 The BCM asked for no key. A full read afterwards showed no other block changed. The owner kept the 30 seconds, so putting the old value back has only been done on the simulated vehicle; whether the lamps stay on for 30 seconds was not timed.
 
-Every other setting takes the same steps and has not been written to the truck from here. That another block of the BCM takes a write the same way is likely; what the other modules answer is unknown.
+Since then the BCM has taken changes to five more of its blocks the same way, and the instrument cluster (720) three changes to one block after its unlock, each read back. The page marks each setting that has yet to be changed on the real vehicle.
 
 | If | Then |
 |---|---|

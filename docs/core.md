@@ -116,7 +116,7 @@ Every as-built block makes a write of more than seven bytes, so it goes out as I
 | FC RX TIMEOUT: no flow control within 75 ms, so the rest was not sent | an adapter error, in step |
 | flow control `32` (no room), or flow control anywhere else | a frame error, in step |
 
-The real adapter sent one such write on 2026-12-23 ([dashboard.md](dashboard.md#the-first-write-to-a-real-vehicle)); the rest has run against scripted answers and the simulated vehicle.
+The real adapter has sent such writes since 2026-12-23 ([dashboard.md](dashboard.md#the-first-write-to-a-real-vehicle)); the rest has run against scripted answers and the simulated vehicle.
 
 The guard's tests cover each refused class. Removing a refusal turns a test red; see the red proof below.
 

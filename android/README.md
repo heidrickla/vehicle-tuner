@@ -2,6 +2,10 @@
 
 An Android app that joins the paired OBDLink MX (Bluetooth Classic, SPP) to the console-bridge relay, a Home Assistant add-on (`192.0.2.10` in the examples). The phone dials out to the relay's phone port, so the desktop's diagnostic core reaches the vehicle from any network that reaches the relay, with no adb in the data path.
 
+| Relay, paired devices, controls | Phone sensors and log |
+|---|---|
+| ![OBD Bridge: relay pairing, paired devices, Connect and Disconnect, link status](../docs/screenshots/bridge-relay-and-devices.png) | ![OBD Bridge: phone sensor session, recording state and the log](../docs/screenshots/bridge-sensors-and-log.png) |
+
 The bridge copies bytes both ways unchanged. It never reads, filters or rewrites the stream; the desktop's read-only guard does that.
 
 While the adapter link is up, the app also records the phone's sensors (GNSS, motion, barometer) and sends them over a second relay session, `pixel-sensors`, so a calibration or tuning run logs them beside the vehicle's data (`vt-log record`, docs/core.md).
